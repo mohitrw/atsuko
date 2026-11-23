@@ -1,9 +1,9 @@
 /**
- * Atsuko - PWA Offline Service Worker (v159)
+ * Atsuko - PWA Offline Service Worker (v160)
  * Pure offline app shell caching. Never caches user data.
  */
 
-const CACHE_NAME = 'atsuko-cache-v159';
+const CACHE_NAME = 'atsuko-cache-v160';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -124,8 +124,14 @@ self.addEventListener('message', (e) => {
 
 // Fetch Event - Stale-while-revalidate / Cache-first
 self.addEventListener('fetch', (e) => {
-  // Skip non-GET and blob/data requests
-  if (e.request.method !== 'GET' || e.request.url.startsWith('blob:') || e.request.url.startsWith('data:')) {
+  // Skip non-GET, blob/data, and external analytics requests
+  if (
+    e.request.method !== 'GET' ||
+    e.request.url.startsWith('blob:') ||
+    e.request.url.startsWith('data:') ||
+    e.request.url.includes('googletagmanager.com') ||
+    e.request.url.includes('google-analytics.com')
+  ) {
     return;
   }
 
