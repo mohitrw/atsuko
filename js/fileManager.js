@@ -862,18 +862,45 @@ class FileManager {
   async getProfileData() {
     const firstLaunch = await this.getFirstLaunchDate();
     let customAvatar = null;
-    let customUsername = 'USER';
+    let customUsername = null;
     try {
-      customAvatar = localStorage.getItem('musico_profile_image') || (this._cachedAvatar || await this.getSetting('musico_profile_image'));
-      customUsername = localStorage.getItem('musico_profile_username') || (this._cachedUsername || await this.getSetting('musico_profile_username')) || 'USER';
-      if (customUsername === 'v22' || customUsername === 'V22') {
-        customUsername = (typeof localStorage !== 'undefined' && (localStorage.getItem('atsuko_last_valid_username') || localStorage.getItem('atsuko_previous_username'))) || 'USER';
+      const candidateNames = [
+        localStorage.getItem('musico_profile_username'),
+        localStorage.getItem('musico_profile_name'),
+        localStorage.getItem('musico_username'),
+        localStorage.getItem('atsuko_last_valid_username'),
+        localStorage.getItem('atsuko_previous_username'),
+        this._cachedUsername,
+        window.dataFolderService?.cachedData?.profile?.username,
+        window.dataFolderService?.originalAtuProfile?.username,
+        await this.getSetting('musico_profile_username')
+      ];
+      for (const n of candidateNames) {
+        if (n && typeof n === 'string' && n.trim() && n.trim() !== 'USER' && n.trim().toLowerCase() !== 'v22') {
+          customUsername = n.trim();
+          break;
+        }
+      }
+
+      const candidateAvatars = [
+        localStorage.getItem('musico_profile_image'),
+        localStorage.getItem('musico_profile_avatar'),
+        this._cachedAvatar,
+        window.dataFolderService?.cachedData?.profile?.avatar,
+        window.dataFolderService?.originalAtuProfile?.avatar,
+        await this.getSetting('musico_profile_image')
+      ];
+      for (const a of candidateAvatars) {
+        if (a && typeof a === 'string' && a.trim() && !a.includes('default-avatar.svg')) {
+          customAvatar = a.trim();
+          break;
+        }
       }
     } catch (e) { }
 
     return {
-      name: customUsername,
-      username: customUsername,
+      name: customUsername || 'USER',
+      username: customUsername || 'USER',
       avatarUrl: customAvatar || 'assets/default-avatar.svg',
       firstLaunchDate: firstLaunch
     };

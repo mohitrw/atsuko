@@ -371,8 +371,8 @@ class MusicPlayer {
    */
   async play() {
     this.initWebAudio();
-    if (!this.currentTrack && this.queue.length > 0) {
-      await this.loadAndPlay(0);
+    if ((!this.currentTrack || !this.audio || !this.audio.src) && this.queue.length > 0) {
+      await this.loadAndPlay(this.currentIndex >= 0 ? this.currentIndex : 0);
       return;
     }
     if (this.audio) {
@@ -384,6 +384,24 @@ class MusicPlayer {
         console.warn('Play error:', e);
       }
       this.updatePlayPauseUI();
+    }
+  }
+
+  /**
+   * Play track by ID (queue search with fallback to window.allTracks)
+   */
+  async playTrackById(trackId) {
+    if (!trackId) return;
+    const qIdx = (this.queue || []).findIndex(t => String(t.id) === String(trackId));
+    if (qIdx !== -1) {
+      await this.loadAndPlay(qIdx);
+      return;
+    }
+    if (Array.isArray(window.allTracks) && window.allTracks.length > 0) {
+      const allIdx = window.allTracks.findIndex(t => String(t.id) === String(trackId));
+      if (allIdx !== -1) {
+        this.setQueue(window.allTracks, allIdx, true);
+      }
     }
   }
 

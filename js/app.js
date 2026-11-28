@@ -1018,6 +1018,25 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (res.data.folders && window.folderService) {
               window.folderService.init(res.data.folders);
             }
+            if (res.data.profile) {
+              const atuUname = res.data.profile.username || res.data.profile.name;
+              if (atuUname && atuUname !== 'USER' && atuUname !== 'v22' && atuUname !== 'V22') {
+                try {
+                  localStorage.setItem('musico_profile_username', atuUname);
+                  localStorage.setItem('musico_profile_name', atuUname);
+                } catch (_) {}
+              }
+              const atuAvatar = res.data.profile.avatar || res.data.profile.avatarUrl;
+              if (atuAvatar && !atuAvatar.includes('default-avatar.svg')) {
+                try {
+                  localStorage.setItem('musico_profile_image', atuAvatar);
+                  localStorage.setItem('musico_profile_avatar', atuAvatar);
+                } catch (_) {}
+              }
+              if (typeof initUserProfile === 'function') {
+                initUserProfile().catch(() => {});
+              }
+            }
             const existingDbPlaylists = (await fileManager.getPlaylists()) || [];
             const plMap = new Map();
             existingDbPlaylists.forEach(p => {
@@ -6165,8 +6184,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     selectedGenre = null;
     activePlaylistId = null;
 
-    // Refresh disk recordings into library
-    await syncDiskRecordingsToLibrary();
+    // Immediately switch left side to recorder view without waiting for disk I/O
+    prepareViewTransition('recorderLeftSection', ['recorder-view-active']);
+
+    // Hide Explore right navigation and PC lyrics immediately
+    const exploreRightNav = document.getElementById('exploreRightNav');
+    if (exploreRightNav) exploreRightNav.style.display = 'none';
+    if (pcLyricsContainer) pcLyricsContainer.style.display = 'none';
 
     // Synchronize navbar active states
     document.querySelectorAll('.menu-item-btn').forEach(b => b.classList.remove('active'));
@@ -6196,9 +6220,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    // Left side: Toggle recorder view active on player body & left sections
-    prepareViewTransition('recorderLeftSection', ['recorder-view-active']);
-
     // Filter pills (All | Shuffle)
     if (filterAllBtn) {
       filterAllBtn.textContent = 'All';
@@ -6209,12 +6230,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     if (player) player.updatePlaybackModeUI();
 
-    const exploreRightNav = document.getElementById('exploreRightNav');
-    if (exploreRightNav) exploreRightNav.style.display = 'none';
-    if (pcLyricsContainer) pcLyricsContainer.style.display = 'none';
-
     // Equalizer bars: 2 bars (Mode 1: List, Mode 2: Grid)
     updateRecorderEqualizerBars();
+
+    // Refresh disk recordings into library safely in background/non-blocking
+    try {
+      await syncDiskRecordingsToLibrary();
+    } catch (e) {
+      console.warn('[RecorderView] syncDiskRecordingsToLibrary error:', e);
+    }
 
     // Render Right side based on active Mode
     if (currentRecorderPcMode === 2) {
@@ -6227,6 +6251,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       window.updateArtistMiniPlayerVisibility();
     }
   }
+  window.renderRecorderView = renderRecorderView;
 
   async function renderRecorderListView() {
     if (!songsListContainer) return;
@@ -9053,6 +9078,9 @@ document.addEventListener('DOMContentLoaded', async () => {
               if (window.fileManager) window.fileManager.saveTrackToDB(track);
               if (player && player.currentTrack && player.currentTrack.id === track.id) {
                 updateExpandedCoverLyrics(true);
+                if (window.updateFullViewLyrics) {
+                  window.updateFullViewLyrics(true);
+                }
               }
             }
           }).catch(() => { });
@@ -9996,9 +10024,24 @@ document.addEventListener('DOMContentLoaded', async () => {
         const modal = document.getElementById('atuDataViewerModal');
         if (!modal) return;
 
-        if (!window.dataFolderService || !window.dataFolderService.dirHandle) {
-          showToast('Please connect an Atsuko Data Folder first.');
-          return;
+        // Ensure higher z-index so it clearly appears on top of Settings modal
+        modal.style.zIndex = '1200';
+        modal.style.display = 'flex';
+        modal.classList.add('open');
+
+        const container = document.getElementById('atuViewerContent');
+        if (container) {
+          container.innerHTML = '<div style="padding: 30px; text-align: center; color: #8E8E93;">Loading Atsuko Data...</div>';
+        }
+
+        // Try restoring handle if not connected in memory
+        if ((!window.dataFolderService || !window.dataFolderService.dirHandle) && window.dataFolderService?.loadSavedDirectoryHandle) {
+          try {
+            const saved = await window.dataFolderService.loadSavedDirectoryHandle();
+            if (saved) {
+              await window.dataFolderService.connectDirectory(saved);
+            }
+          } catch (_) {}
         }
 
         const fileNameBadge = document.getElementById('atuViewerFileName');
@@ -10016,34 +10059,68 @@ document.addEventListener('DOMContentLoaded', async () => {
         const activeFileName = (window.dataFolderService && window.dataFolderService.activeFileName) || 'atsuko.atu';
         if (fileNameBadge) fileNameBadge.textContent = activeFileName;
 
-        // Read active file
-        const readRes = await window.dataFolderService.readAtuFile(activeFileName);
-        let activeData = readRes.data || window.dataFolderService.cachedData || window.AtuSchema.createDefaultData();
-
-        // Check multi-source
-        const multiSources = window.dataFolderService.multiFileSources || [];
-        if (multiSources.length > 1 && sourceRow && sourceSelect) {
-          sourceRow.style.display = 'flex';
-          sourceSelect.innerHTML = `<option value="__combined__">Combined (${escapeHtml(activeFileName)})</option>` +
-            multiSources.map(s => `<option value="${escapeHtml(s.fileName)}">${escapeHtml(s.fileName)}</option>`).join('');
-          sourceSelect.value = '__combined__';
-          sourceSelect.onchange = () => {
-            if (sourceSelect.value === '__combined__') {
-              renderAtuViewerContent(activeData, activeFileName, false);
-            } else {
-              const found = multiSources.find(s => s.fileName === sourceSelect.value);
-              if (found && found.data) {
-                renderAtuViewerContent(found.data, found.fileName, true);
+        try {
+          // Read active file with safe fallback to cached data
+          let activeData = null;
+          if (window.dataFolderService?.readAtuFile && window.dataFolderService?.dirHandle) {
+            try {
+              const readRes = await window.dataFolderService.readAtuFile(activeFileName);
+              if (readRes && readRes.data) {
+                activeData = readRes.data;
               }
+            } catch (err) {
+              console.warn('[AtuViewer] Error reading file, using cached data:', err);
             }
-          };
-        } else if (sourceRow) {
-          sourceRow.style.display = 'none';
-        }
+          }
 
-        await renderAtuViewerContent(activeData, activeFileName, false);
-        modal.style.display = 'flex';
-        modal.classList.add('open');
+          if (!activeData) {
+            activeData = (window.dataFolderService && window.dataFolderService.cachedData) || null;
+          }
+
+          if (!activeData) {
+            const uName = localStorage.getItem('musico_profile_username') || localStorage.getItem('musico_profile_name') || 'USER';
+            const uAvatar = localStorage.getItem('musico_profile_image') || localStorage.getItem('musico_profile_avatar') || 'assets/default-avatar.svg';
+            const stats = fileManager && fileManager._cachedStats ? fileManager._cachedStats : { totalListeningSeconds: 0, totalSongsPlayed: 0 };
+            activeData = {
+              version: 2,
+              app: 'Atsuko',
+              profile: { username: uName, avatar: uAvatar, joinedAt: Date.now() },
+              stats: { totalListeningSec: stats.totalListeningSeconds || 0, songsPlayed: stats.totalSongsPlayed || 0 },
+              playlists: Array.isArray(playlists) ? playlists : [],
+              folders: window.folderService ? window.folderService.getAllFolders() : [],
+              favourites: [],
+              songs: Array.isArray(allTracks) ? allTracks.map(t => ({ id: t.id, title: t.title, artist: t.artist, album: t.album, duration: t.duration, playCount: t.playCount || 0 })) : []
+            };
+          }
+
+          // Check multi-source
+          const multiSources = window.dataFolderService?.multiFileSources || [];
+          if (multiSources.length > 1 && sourceRow && sourceSelect) {
+            sourceRow.style.display = 'flex';
+            sourceSelect.innerHTML = `<option value="__combined__">Combined (${escapeHtml(activeFileName)})</option>` +
+              multiSources.map(s => `<option value="${escapeHtml(s.fileName)}">${escapeHtml(s.fileName)}</option>`).join('');
+            sourceSelect.value = '__combined__';
+            sourceSelect.onchange = () => {
+              if (sourceSelect.value === '__combined__') {
+                renderAtuViewerContent(activeData, activeFileName, false);
+              } else {
+                const found = multiSources.find(s => s.fileName === sourceSelect.value);
+                if (found && found.data) {
+                  renderAtuViewerContent(found.data, found.fileName, true);
+                }
+              }
+            };
+          } else if (sourceRow) {
+            sourceRow.style.display = 'none';
+          }
+
+          await renderAtuViewerContent(activeData, activeFileName, false);
+        } catch (viewerErr) {
+          console.error('[AtuViewer] Render error:', viewerErr);
+          if (container) {
+            container.innerHTML = `<div style="padding: 24px; color: #FF453A; text-align: center;">Unable to render Atsuko data: ${escapeHtml(viewerErr.message || viewerErr)}</div>`;
+          }
+        }
       }
       window.openAtuDataViewerModal = openAtuDataViewerModal;
 
@@ -11623,8 +11700,20 @@ document.addEventListener('DOMContentLoaded', async () => {
               if (isSongFullViewOpen) {
                 closeSongFullView();
               } else {
-                if (!player || !player.currentTrack || !isSongTrackPlayable(player.currentTrack)) {
-                  return;
+                if (!player) return;
+                // If currentTrack is not set or not playable, pick first playable track in queue or allTracks
+                if (!player.currentTrack || !isSongTrackPlayable(player.currentTrack)) {
+                  let playable = (player.queue || []).find(t => isSongTrackPlayable(t));
+                  if (!playable && Array.isArray(allTracks)) {
+                    playable = allTracks.find(t => isSongTrackPlayable(t));
+                  }
+                  if (playable) {
+                    player.playTrackById(playable.id);
+                  } else {
+                    return;
+                  }
+                } else if (!player.isPlaying) {
+                  player.play();
                 }
                 openSongFullView();
               }
@@ -11750,15 +11839,53 @@ document.addEventListener('DOMContentLoaded', async () => {
               } catch (_) { }
             }
 
-            const currentAvatar = (profile && profile.avatarUrl) || localStorage.getItem('musico_profile_image') || localStorage.getItem('musico_profile_avatar') || 'assets/default-avatar.svg';
-            let currentName = (profile && (profile.username || profile.name)) || localStorage.getItem('musico_profile_username') || localStorage.getItem('musico_profile_name') || 'USER';
-            if (currentName === 'v22' || currentName === 'V22') {
-              currentName = localStorage.getItem('atsuko_last_valid_username') || localStorage.getItem('atsuko_previous_username') || 'USER';
-              try {
+            let currentName = null;
+            const candidateNames = [
+              profile?.username,
+              profile?.name,
+              localStorage.getItem('musico_profile_username'),
+              localStorage.getItem('musico_profile_name'),
+              localStorage.getItem('musico_username'),
+              localStorage.getItem('atsuko_last_valid_username'),
+              localStorage.getItem('atsuko_previous_username'),
+              window.dataFolderService?.cachedData?.profile?.username,
+              window.dataFolderService?.originalAtuProfile?.username
+            ];
+            for (const n of candidateNames) {
+              if (n && typeof n === 'string' && n.trim() && n.trim() !== 'USER' && n.trim().toLowerCase() !== 'v22') {
+                currentName = n.trim();
+                break;
+              }
+            }
+            if (!currentName) currentName = 'USER';
+
+            let currentAvatar = null;
+            const candidateAvatars = [
+              profile?.avatarUrl,
+              profile?.avatar,
+              localStorage.getItem('musico_profile_image'),
+              localStorage.getItem('musico_profile_avatar'),
+              window.dataFolderService?.cachedData?.profile?.avatar,
+              window.dataFolderService?.originalAtuProfile?.avatar
+            ];
+            for (const a of candidateAvatars) {
+              if (a && typeof a === 'string' && a.trim() && !a.includes('default-avatar.svg')) {
+                currentAvatar = a.trim();
+                break;
+              }
+            }
+            if (!currentAvatar) currentAvatar = 'assets/default-avatar.svg';
+
+            try {
+              if (currentName !== 'USER') {
                 localStorage.setItem('musico_profile_username', currentName);
                 localStorage.setItem('musico_profile_name', currentName);
-              } catch (_) { }
-            }
+              }
+              if (currentAvatar && !currentAvatar.includes('default-avatar.svg')) {
+                localStorage.setItem('musico_profile_image', currentAvatar);
+                localStorage.setItem('musico_profile_avatar', currentAvatar);
+              }
+            } catch (_) {}
 
             // 1. Update avatars across all badges, greeting, and modal
             const navAvatar = document.querySelector('#profileBadge .profile-avatar-img');
@@ -11833,6 +11960,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               }
             }
           }
+          window.initUserProfile = initUserProfile;
 
           // Double-click / Edit button to change username inline
           function startEditingUserName() {
@@ -11993,18 +12121,28 @@ document.addEventListener('DOMContentLoaded', async () => {
 
           function openProfileModal() {
             _profileModalOpen = true;
-            initUserProfile();
-            renderProfileTab();
-            _isProfileTabRendered = true;
-            _profileDataDirty = false;
+            if (profileModal) {
+              profileModal.style.zIndex = '1200';
+              profileModal.style.display = 'flex';
+              profileModal.classList.add('open');
+            }
+            try {
+              initUserProfile();
+            } catch (_) {}
+            try {
+              renderProfileTab();
+              _isProfileTabRendered = true;
+              _profileDataDirty = false;
+            } catch (_) {}
             switchProfileModalTab('profile');
-            if (profileModal) profileModal.classList.add('open');
 
             // Pre-render stats in the next idle animation frame for instant zero-lag switching
             requestAnimationFrame(() => {
-              renderMusicoStats();
-              _isStatsTabRendered = true;
-              _statsDataDirty = false;
+              try {
+                renderMusicoStats();
+                _isStatsTabRendered = true;
+                _statsDataDirty = false;
+              } catch (_) {}
             });
           }
           window.openProfileModal = openProfileModal;
@@ -12022,6 +12160,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             closeProfileBtn.addEventListener('click', () => {
               _profileModalOpen = false;
               profileModal.classList.remove('open');
+              profileModal.style.display = 'none';
             });
           }
 
@@ -12030,6 +12169,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               if (e.target === profileModal) {
                 _profileModalOpen = false;
                 profileModal.classList.remove('open');
+                profileModal.style.display = 'none';
               }
             });
           }
@@ -12096,6 +12236,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (sendFeedbackBtn && feedbackModal) {
             sendFeedbackBtn.addEventListener('click', () => {
               if (feedbackTextarea) feedbackTextarea.value = '';
+              feedbackModal.style.zIndex = '1300';
               feedbackModal.classList.add('open');
             });
           }
@@ -12124,13 +12265,15 @@ document.addEventListener('DOMContentLoaded', async () => {
               } catch (e) { }
 
               showToast('Thank you for your feedback!');
-              feedbackModal.classList.remove('open');
             });
           }
 
           // User Manual Modal handlers
           if (userManualBtn && userManualModal) {
-            userManualBtn.addEventListener('click', () => userManualModal.classList.add('open'));
+            userManualBtn.addEventListener('click', () => {
+              userManualModal.style.zIndex = '1300';
+              userManualModal.classList.add('open');
+            });
           }
           if (closeUserManualBtn && userManualModal) {
             closeUserManualBtn.addEventListener('click', () => userManualModal.classList.remove('open'));
@@ -12548,13 +12691,26 @@ document.addEventListener('DOMContentLoaded', async () => {
           }
 
           function openSongFullView() {
-            if (!player || !player.currentTrack || !isSongTrackPlayable(player.currentTrack)) {
-              return;
+            if (!player) return;
+            let current = player.currentTrack;
+            if (!current || !isSongTrackPlayable(current)) {
+              let playable = (player.queue || []).find(t => isSongTrackPlayable(t));
+              if (!playable && Array.isArray(allTracks)) {
+                playable = allTracks.find(t => isSongTrackPlayable(t));
+              }
+              if (playable) {
+                current = playable;
+                player.playTrackById(playable.id);
+              } else {
+                return;
+              }
+            } else if (!player.isPlaying) {
+              player.play();
             }
 
             isSongFullViewOpen = true;
             lastFullViewLyricIndex = -1;
-            lastFullViewTrackId = player.currentTrack.id;
+            lastFullViewTrackId = current ? current.id : null;
 
             const overlay = songFullViewOverlay || document.getElementById('songFullViewOverlay');
             if (overlay) {
@@ -12565,7 +12721,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
 
             // Background Artwork
-            updateFullViewArtwork(player.currentTrack);
+            updateFullViewArtwork(current);
 
             // Options icon theme check
             if (fullViewOptionsIcon) {
@@ -12754,7 +12910,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           function updateFullViewLyrics(forceUpdate = false) {
             if (!isSongFullViewOpen) return;
             if (!fullViewLyricsContainer || !fullViewLyricsTextLines) return;
-            if (!player || !player.isPlaying || isFullViewControlsVisible) {
+            if (!player) {
               return;
             }
 

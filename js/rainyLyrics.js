@@ -23,10 +23,10 @@
   // Master Tuned Configuration
   const RAINY_CONFIG = {
     WORD_BY_WORD: false,          // Full line display for authentic cinematic lyric frame
-    GLOW_STRENGTH: 0.85,          // Intense neon halo illuminating surrounding fog (0.0 to 1.0)
-    FOG_AMOUNT: 0.72,             // Central condensation / living mist intensity (0.0 to 1.0)
-    DROP_DENSITY: 1.25,           // Droplet density multiplier (0.2 to 2.5)
-    DROP_SIZE: 1.15,              // Droplet size multiplier (0.5 to 2.0)
+    GLOW_STRENGTH: 0.42,          // Neon glow from Image 2 (42%)
+    FOG_AMOUNT: 0.0,              // Living fog from Image 2 (0%)
+    DROP_DENSITY: 0.2,            // Droplet density multiplier from Image 2 (0.2x)
+    DROP_SIZE: 1.0,               // Droplet size multiplier from Image 2 (1.0x)
     TRAIL_COUNT: 4,               // Active sliding streams (1 to 5)
     RAIN_RATE: 1.3,               // Falling rain frequency multiplier (0.2 to 2.5)
     TEXT_SIZE: 0.95,              // Balanced, proportional font scale (0.6 to 2.0)
@@ -138,8 +138,8 @@
       this.dpr = 1;
 
       // Heavy Rainstorm Mode (Shift + B)
-      this.isHeavyRain = false;
-      this.stormIntensity = 0.0;
+      this.isHeavyRain = true;
+      this.stormIntensity = 1.0;
       this.lastStormToggleTime = 0; // 0.0 (calm) to 1.0 (heavy storm)
       this.rainStreaks = [];
       this.lastStormToggleTime = 0;
@@ -2038,8 +2038,8 @@
       this.lastTimestamp = 0;
       this.globalTime = 0;
       this.lyricsDirty = true;
-      this.isHeavyRain = false;
-      this.stormIntensity = 0.0;
+      this.isHeavyRain = true;
+      this.stormIntensity = 1.0;
       this.lastStormToggleTime = 0;
       this.draggedDrop = null;
       this.isDragging = false;

@@ -1313,6 +1313,11 @@ body {
   z-index: 1200;
 }
 
+#feedbackModal,
+#userManualModal {
+  z-index: 1300 !important;
+}
+
 .settings-card {
   width: 90%;
   max-width: 480px;
@@ -8176,8 +8181,7 @@ body[data-theme="light"] .folder-card-options-btn:hover {
 }
 
 body[data-theme="dark"] .recorder-section-heading {
-  color: #000000;
-  /* Stays dark on light left pane */
+  color: #FFFFFF;
 }
 
 body[data-theme="dark"] .recorder-cassette-body {
@@ -9675,7 +9679,7 @@ body[data-theme="light"] .profile-avatar-edit-badge {
 .full-view-lyrics-container {
   position: absolute;
   left: 64px;
-  bottom: 90px;
+  bottom: 140px;
   max-width: 680px;
   z-index: 12;
   pointer-events: none;
@@ -9683,7 +9687,12 @@ body[data-theme="light"] .profile-avatar-edit-badge {
   flex-direction: column;
   align-items: flex-start;
   justify-content: flex-end;
-  transition: opacity 0.35s ease;
+  transition: opacity 0.35s ease, bottom 0.3s ease;
+}
+
+.song-full-view-overlay .full-view-bottom-controls.controls-hidden~.full-view-lyrics-container,
+.song-full-view-overlay.controls-hidden .full-view-lyrics-container {
+  bottom: 90px;
 }
 
 .full-view-lyrics-text-lines {
@@ -11029,10 +11038,21 @@ body[data-theme="light"] .home-folder-icon-svg {
   transition: height 0.08s ease-out;
 }
 
-#voiceBar1 { height: 75px; }
-#voiceBar2 { height: 55px; }
-#voiceBar3 { height: 65px; }
-#voiceBar4 { height: 95px; }
+#voiceBar1 {
+  height: 75px;
+}
+
+#voiceBar2 {
+  height: 55px;
+}
+
+#voiceBar3 {
+  height: 65px;
+}
+
+#voiceBar4 {
+  height: 95px;
+}
 
 /* Voice Setup Permission Modal */
 .voice-setup-card {
@@ -11168,11 +11188,11 @@ body[data-theme="light"] .home-folder-icon-svg {
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
 }
 
-.switch-toggle input:checked + .switch-slider {
+.switch-toggle input:checked+.switch-slider {
   background-color: #30D158;
 }
 
-.switch-toggle input:checked + .switch-slider:before {
+.switch-toggle input:checked+.switch-slider:before {
   transform: translateX(22px);
 }
 
@@ -11519,6 +11539,7 @@ body[data-theme="light"] .voice-setup-enable-btn:hover {
   from {
     transform: translateY(-100%);
   }
+
   to {
     transform: translateY(0);
   }

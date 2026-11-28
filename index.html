@@ -69,8 +69,8 @@
     rel="stylesheet" />
 
   <!-- App Stylesheet -->
-  <link rel="stylesheet" href="css/style.css?v=159" />
-  <link rel="stylesheet" href="css/rainyLyrics.css?v=159" />
+  <link rel="stylesheet" href="css/style.css?v=162" />
+  <link rel="stylesheet" href="css/rainyLyrics.css?v=162" />
 
   <!-- PWA Web App Manifest & Meta -->
   <link rel="manifest" href="manifest.json" />
@@ -297,7 +297,8 @@
               </div>
 
               <!-- Recorder Graphical Interface -->
-              <div class="explore-item explore-recorder-item" id="exploreRecorderItem" title="Recorder">
+              <div class="explore-item explore-recorder-item" id="exploreRecorderItem" title="Recorder"
+                onclick="window.renderRecorderView &amp;&amp; window.renderRecorderView()">
                 <div class="explore-recorder-graphic">
                   <img src="assets/LibraryItems/RecorderWholeGraphicalInterface-DarkMode.svg"
                     class="explore-recorder-img" id="exploreRecorderImg" alt="Recorder" />
@@ -782,7 +783,8 @@
           <button class="circle-action-btn" id="settingsBtn" title="Settings" aria-label="Settings">
             <img src="assets/Dark Mode/DarkModeSettings.png" alt="Settings" class="action-btn-icon" />
           </button>
-          <div class="profile-badge-pill" id="profileBadge" title="User Profile: USER">
+          <div class="profile-badge-pill" id="profileBadge" title="User Profile: USER"
+            onclick="window.openProfileModal &amp;&amp; window.openProfileModal()">
             <span class="profile-user-name" id="navProfileUserName">USER</span>
             <img src="assets/default-avatar.svg" alt="User Avatar" class="profile-avatar-img" />
           </div>
@@ -826,7 +828,8 @@
           <div class="explore-nav-item" data-explore-target="favourite" tabindex="0" role="button">Favourite</div>
           <div class="explore-nav-item" data-explore-target="folders" tabindex="0" role="button">Folders</div>
           <div class="explore-nav-item" data-explore-target="genre" tabindex="0" role="button">Genre</div>
-          <div class="explore-nav-item" data-explore-target="recorder" tabindex="0" role="button">Recorder</div>
+          <div class="explore-nav-item" data-explore-target="recorder" tabindex="0" role="button"
+            onclick="window.renderRecorderView &amp;&amp; window.renderRecorderView()">Recorder</div>
         </div>
       </div>
 
@@ -1257,7 +1260,8 @@
           <button class="circle-action-btn" id="homeSettingsBtn" title="Settings" aria-label="Settings">
             <img src="assets/Dark Mode/DarkModeSettings.png" alt="Settings" class="action-btn-icon" />
           </button>
-          <div class="profile-badge-pill" id="homeProfileBadge" title="User Profile: USER">
+          <div class="profile-badge-pill" id="homeProfileBadge" title="User Profile: USER"
+            onclick="window.openProfileModal &amp;&amp; window.openProfileModal()">
             <span class="profile-user-name" id="homeProfileUserName">USER</span>
             <img src="assets/default-avatar.svg" alt="User Avatar" class="profile-avatar-img"
               id="homeProfileAvatarImg" />
@@ -1507,7 +1511,8 @@
           <button class="welcome-btn-secondary" id="settingsChangeDataFolderBtn"
             style="padding: 8px 14px; font-size: 13px;">📁 Change Folder</button>
           <button class="welcome-btn-secondary" id="settingsViewAtuDataBtn"
-            style="padding: 8px 14px; font-size: 13px;">📄 View Atsuko Data</button>
+            style="padding: 8px 14px; font-size: 13px;"
+            onclick="window.openAtuDataViewerModal &amp;&amp; window.openAtuDataViewerModal()">📄 View Atsuko Data</button>
         </div>
       </div>
 
@@ -2725,13 +2730,13 @@
   <script src="js/onboardingWizard.js?v=155"></script>
 
   <!-- Existing Audio & Player Engine -->
-  <script src="js/id3Parser.js?v=159"></script>
-  <script src="js/fileManager.js?v=159"></script>
-  <script src="js/player.js?v=159"></script>
-  <script src="js/rainyLyrics.js?v=159"></script>
-  <script src="js/app.js?v=159"></script>
-  <script src="js/kwsEngine.js?v=159"></script>
-  <script src="js/voiceAssistant.js?v=159"></script>
+  <script src="js/id3Parser.js?v=162"></script>
+  <script src="js/fileManager.js?v=162"></script>
+  <script src="js/player.js?v=162"></script>
+  <script src="js/rainyLyrics.js?v=162"></script>
+  <script src="js/app.js?v=162"></script>
+  <script src="js/kwsEngine.js?v=162"></script>
+  <script src="js/voiceAssistant.js?v=162"></script>
 </body>
 
 </html>

@@ -1,9 +1,9 @@
 /**
- * Atsuko - PWA Offline Service Worker (v160)
+ * Atsuko - PWA Offline Service Worker (v162)
  * Pure offline app shell caching. Never caches user data.
  */
 
-const CACHE_NAME = 'atsuko-cache-v160';
+const CACHE_NAME = 'atsuko-cache-v162';
 const STATIC_ASSETS = [
   './',
   './index.html',
