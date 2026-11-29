@@ -1456,7 +1456,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Mode 3: PC 3-Column Masonry Grid View
   function renderPcMasonryGridView() {
     if (!songsListContainer) return;
-    songsListContainer.className = 'songs-list pc-masonry-grid';
+    songsListContainer.className = 'songs-list pc-masonry-grid' + (isSelectMode ? ' select-mode' : '');
 
     let filtered = allTracks.filter(t => !isRecordingTrack(t));
     if (searchQuery.trim()) {
@@ -1508,6 +1508,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     filtered.forEach((track, idx) => {
       const isCurrent = player.currentTrack && player.currentTrack.id === track.id;
+      const isSelected = selectedTrackIds.has(String(track.id)) || selectedTrackIds.has(track.id);
       const isFallback = !track.coverUrl ||
         track.coverUrl.includes('atsuko-no-cover-image') ||
         track.coverUrl.includes('Atsuko - NoCoverImg') ||
@@ -1521,9 +1522,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       const ratio = aspectRatios[idx % aspectRatios.length];
 
       const cardHTML = `
-        <div class="masonry-card ${isCurrent ? 'is-current' : ''}" data-id="${track.id}" data-index="${idx}">
+        <div class="masonry-card ${isCurrent ? 'is-current' : ''} ${isSelected ? 'selected' : ''}" data-id="${track.id}" data-index="${idx}">
           <div class="masonry-cover-wrapper" style="aspect-ratio: ${ratio};">
             <img src="${coverSrc}" alt="${escapeHtml(track.title)}" class="masonry-cover-img" loading="lazy" onerror="this.onerror=null;this.src='assets/atsuko-no-cover-image.svg';" />
+            <div class="masonry-checkbox-wrapper">
+              <div class="masonry-checkbox"></div>
+            </div>
             <div class="masonry-playing-overlay">
               <div class="masonry-play-indicator">
                 <svg width="42" height="42" viewBox="0 0 24 24" fill="currentColor">
@@ -1549,6 +1553,48 @@ document.addEventListener('DOMContentLoaded', async () => {
         ${colCards.join('')}
       </div>
     `).join('');
+
+    // Attach card click handlers for Mode 3 3-Column Grid
+    songsListContainer.querySelectorAll('.masonry-card').forEach(card => {
+      card.addEventListener('click', (e) => {
+        const optBtn = e.target.closest('.masonry-options-btn');
+        if (optBtn) {
+          e.stopPropagation();
+          const trackId = optBtn.dataset.id || card.dataset.id;
+          if (trackId) showContextMenu(e, trackId);
+          return;
+        }
+        if (isSelectMode) {
+          e.stopPropagation();
+          const trackId = String(card.dataset.id);
+          if (trackId) {
+            if (selectedTrackIds.has(trackId)) {
+              selectedTrackIds.delete(trackId);
+            } else {
+              selectedTrackIds.add(trackId);
+            }
+            updateMultiSelectUI();
+          }
+          return;
+        }
+        const trackId = card.dataset.id;
+        const targetTrackIndex = allTracks.findIndex(t => String(t.id) === String(trackId));
+        if (targetTrackIndex !== -1) {
+          if (player.currentTrack && String(player.currentTrack.id) === String(trackId)) {
+            player.togglePlay();
+          } else {
+            player.activePlaylistId = null;
+            player.activePlaylistName = null;
+            player.setQueue(allTracks, targetTrackIndex, true);
+            player.updateNowPlayingUI();
+          }
+        }
+      });
+    });
+
+    if (isSelectMode) {
+      updateMultiSelectUI();
+    }
   }
 
   // Dedicated Column View (PC View Only - 5-Column Unified Masonry Grid + Dedicated Mini Player - Image 1 & Image 2)
@@ -1563,6 +1609,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     isColumnViewActive = true;
     currentView = 'all_songs';
+    if (isSelectMode) {
+      unifiedScroll.classList.add('select-mode');
+    }
 
     // Update Player Body & Filter Buttons
     const playerBody = document.querySelector('.player-body');
@@ -1582,7 +1631,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (libraryEq) libraryEq.style.display = 'none';
 
     const columnViewSingleBar = document.getElementById('columnViewSingleBar');
-    if (columnViewSingleBar) columnViewSingleBar.style.display = 'flex';
+    if (columnViewSingleBar) columnViewSingleBar.style.display = 'none';
 
     if (pcLyricsContainer) pcLyricsContainer.style.display = 'none';
     const exploreRightNav = document.getElementById('exploreRightNav');
@@ -1648,9 +1697,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       const ratio = aspectRatios[idx % aspectRatios.length];
 
       const cardHTML = `
-        <div class="masonry-card ${isCurrent ? 'is-current' : ''}" data-id="${track.id}" data-index="${idx}">
+        <div class="masonry-card ${isCurrent ? 'is-current' : ''} ${selectedTrackIds.has(track.id) ? 'selected' : ''}" data-id="${track.id}" data-index="${idx}">
           <div class="masonry-cover-wrapper" style="aspect-ratio: ${ratio};">
             <img src="${coverSrc}" alt="${escapeHtml(track.title)}" class="masonry-cover-img" loading="lazy" onerror="this.onerror=null;this.src='assets/atsuko-no-cover-image.svg';" />
+            <div class="masonry-checkbox-wrapper">
+              <div class="masonry-checkbox"></div>
+            </div>
             <div class="masonry-playing-overlay">
               <div class="masonry-play-indicator">
                 <svg width="42" height="42" viewBox="0 0 24 24" fill="currentColor">
@@ -1700,14 +1752,27 @@ document.addEventListener('DOMContentLoaded', async () => {
         const optBtn = e.target.closest('.masonry-options-btn');
         if (optBtn) {
           e.stopPropagation();
-          const trackId = optBtn.dataset.id;
-          showContextMenu(e, trackId);
+          const trackId = optBtn.dataset.id || card.dataset.id;
+          if (trackId) showContextMenu(e, trackId);
+          return;
+        }
+        if (isSelectMode) {
+          e.stopPropagation();
+          const trackId = String(card.dataset.id);
+          if (trackId) {
+            if (selectedTrackIds.has(trackId)) {
+              selectedTrackIds.delete(trackId);
+            } else {
+              selectedTrackIds.add(trackId);
+            }
+            updateMultiSelectUI();
+          }
           return;
         }
         const trackId = card.dataset.id;
-        const targetTrackIndex = allTracks.findIndex(t => t.id === trackId);
+        const targetTrackIndex = allTracks.findIndex(t => String(t.id) === String(trackId));
         if (targetTrackIndex !== -1) {
-          if (player.currentTrack && player.currentTrack.id === trackId) {
+          if (player.currentTrack && String(player.currentTrack.id) === String(trackId)) {
             player.togglePlay();
           } else {
             player.activePlaylistId = null;
@@ -1723,6 +1788,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (window.updateColumnMiniPlayerVisibility) {
       window.updateColumnMiniPlayerVisibility();
+    }
+
+    if (isSelectMode) {
+      updateMultiSelectUI();
     }
   }
 
@@ -2545,7 +2614,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const cardsHTML = playlists.map(p => generatePlaylistCardHTML(p)).join('');
     songsListContainer.innerHTML = `
-      <div style="width:100%; margin-bottom: 8px;">
+      <div class="playlist-new-btn-wrapper">
         <button class="playlist-new-btn" id="playlistNewBtn">+ New Playlist</button>
       </div>
       ${cardsHTML}
@@ -3162,7 +3231,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 </div>
               </div>
               <button class="home-genre-song-options-btn" data-id="${t.id}" title="Options" aria-label="Options">
-                <img src="${dotsIconSrc}" alt="Options" />
+                <img src="${dotsIconSrc}" alt="Options" class="options-icon" />
               </button>
             </div>
           `;
@@ -3340,20 +3409,59 @@ document.addEventListener('DOMContentLoaded', async () => {
     const recent4 = (recordings || []).slice(0, 4);
 
     layout.innerHTML = `
-      <div class="home-recorder-widget-card" id="homeRecorderCassetteWidget" tabindex="0" role="button" title="Open Recorder">
-        <svg viewBox="0 0 446 418" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M39 10.3C39 4.6 45.5 0 53.5 0L382.5 0C390.5 0 397 4.6 397 10.3V243.7C397 249.4 390.5 254 382.5 254H53.5C45.5 254 39 249.4 39 243.7V10.3Z" fill="${isDark ? '#F5F5F5' : '#1E1E22'}"/>
-          <path d="M0 174.3C0 168.6 8.1 164 18.1 164H427.9C437.9 164 446 168.6 446 174.3V407.7C446 413.4 437.9 418 427.9 418H18.1C8.1 418 0 413.4 0 407.7L0 174.3Z" fill="${isDark ? '#000000' : '#FFFFFF'}"/>
-          <g style="transform-origin: 134.5px 290.5px;">
-            <circle cx="134.5" cy="290.5" r="57.5" fill="${isDark ? 'white' : '#111'}"/>
-            <circle cx="134.5" cy="290.5" r="15.5" fill="${isDark ? 'black' : 'white'}"/>
-          </g>
-          <g style="transform-origin: 311.5px 290.5px;">
-            <circle cx="311.5" cy="290.5" r="57.5" fill="${isDark ? 'white' : '#111'}"/>
-            <circle cx="312" cy="291" r="39" fill="${isDark ? 'black' : 'white'}"/>
-          </g>
-          <circle cx="60" cy="380" r="12" fill="#E53935" />
-        </svg>
+      <div class="home-recorder-widget-card ${isRecordingAudio ? 'is-recording' : ''}" id="homeRecorderCassetteWidget" tabindex="0" role="button" title="${isRecordingAudio ? 'Stop Recording' : 'Start Recording'}">
+        <div class="recorder-graphic-widget ${isRecordingAudio ? 'is-recording' : ''}" id="homeRecorderGraphicWidget" style="width: 100%; max-width: 320px; aspect-ratio: 446 / 418;">
+          <svg class="recorder-main-svg" viewBox="0 0 446 418" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <!-- Note card -->
+            <path class="recorder-card-bg"
+              d="M39 10.3147C39 4.61805 45.5089 0 53.5381 0L382.462 0C390.491 0 397 4.61806 397 10.3147V243.685C397 249.382 390.491 254 382.462 254H53.5381C45.5089 254 39 249.382 39 243.685V10.3147Z"
+              fill="${isDark ? '#F5F5F5' : '#1E1E22'}" />
+            <path class="recorder-card-dots"
+              d="M67.8778 41.504C67.1818 41.504 66.5938 41.276 66.1138 40.82C65.6578 40.364 65.4298 39.776 65.4298 39.056C65.4298 38.336 65.6578 37.748 66.1138 37.292C66.5938 36.836 67.1818 36.608 67.8778 36.608C68.5978 36.608 69.1858 36.836 69.6418 37.292C70.0978 37.748 70.3258 38.336 70.3258 39.056C70.3258 39.776 70.0978 40.364 69.6418 40.82C69.1858 41.276 68.5978 41.504 67.8778 41.504ZM76.9833 41.504C76.2873 41.504 75.6993 41.276 75.2193 40.82C74.7633 40.364 74.5353 39.776 74.5353 39.056C74.5353 38.336 74.7633 37.748 75.2193 37.292C75.6993 36.836 76.2873 36.608 76.9833 36.608C77.7033 36.608 78.2913 36.836 78.7473 37.292C79.2033 37.748 79.4313 38.336 79.4313 39.056C79.4313 39.776 79.2033 40.364 78.7473 40.82C78.2913 41.276 77.7033 41.504 76.9833 41.504ZM86.0887 41.504C85.3927 41.504 84.8047 41.276 84.3247 40.82C83.8687 40.364 83.6407 39.776 83.6407 39.056C83.6407 38.336 83.8687 37.748 84.3247 37.292C84.8047 36.836 85.3927 36.608 86.0887 36.608C86.8087 36.608 87.3967 36.836 87.8527 37.292C88.3087 37.748 88.5367 38.336 88.5367 39.056C88.5367 39.776 88.3087 40.364 87.8527 40.82C87.3967 41.276 86.8087 41.504 86.0887 41.504Z"
+              fill="${isDark ? '#2E2E2E' : '#B0B0B0'}" fill-opacity="0.8" />
+
+            <!-- Cassette body -->
+            <path class="recorder-cassette-body"
+              d="M0 174.315C0 168.618 8.10887 164 18.1117 164H427.888C437.891 164 446 168.618 446 174.315V407.685C446 413.382 437.891 418 427.888 418H18.1117C8.10887 418 0 413.382 0 407.685L0 174.315Z"
+              fill="${isDark ? '#000000' : '#FFFFFF'}" />
+
+            <!-- Tape connecting bands -->
+            <rect class="recorder-tape-belt-top" x="127.766" y="268.146" width="186.546" height="8" rx="4"
+              transform="rotate(-7.56938 127.766 268.146)" fill="#2E2E2E" />
+            <rect class="recorder-tape-belt-bot" width="188.441" height="8" rx="4"
+              transform="matrix(-0.991286 -0.131727 -0.131727 0.991286 311.853 328.822)" fill="#2E2E2E" />
+
+            <!-- Left Spool Group -->
+            <g class="recorder-spool-left" style="transform-origin: 134.5px 290.5px;">
+              <circle cx="134.5" cy="290.5" r="57.5" fill="${isDark ? 'white' : '#111'}" />
+              <circle cx="134.5" cy="290.5" r="15.5" fill="${isDark ? 'black' : 'white'}" />
+              <path d="M131.673 309C122.323 308.133 115 300.187 115 290.514C115 280.728 122.494 272.71 132 272"
+                stroke="#2E2E2E" stroke-width="8" />
+            </g>
+
+            <!-- Right Spool Group -->
+            <g class="recorder-spool-right" style="transform-origin: 311.5px 290.5px;">
+              <circle cx="311.5" cy="290.5" r="57.5" fill="${isDark ? 'white' : '#111'}" />
+              <circle cx="312" cy="291" r="39" fill="${isDark ? 'black' : 'white'}" />
+              <path
+                d="M308 332.82C309.284 332.939 310.584 333 311.898 333C335.15 333 354 313.972 354 290.5C354 267.028 335.15 248 311.898 248C310.839 248 309.789 248.039 308.75 248.117"
+                stroke="#2E2E2E" stroke-width="8" />
+            </g>
+          </svg>
+
+          <!-- Interactive Action Button (Top Right of cassette) -->
+          <button class="recorder-action-btn" id="homeRecorderActionBtn" title="${isRecordingAudio ? 'Stop Recording' : 'Start Recording'}"
+            aria-label="${isRecordingAudio ? 'Stop Recording' : 'Start Recording'}">
+            <img src="${isRecordingAudio ? 'assets/LibraryItems/RecordingsUI/StopRecordingBtn.svg' : 'assets/LibraryItems/RecordingsUI/StartRecordingBtn.svg'}" id="homeRecorderActionBtnImg"
+              alt="Record" />
+          </button>
+
+          <!-- Indicator Light (Bottom Left of cassette) -->
+          <div class="recorder-indicator" id="homeRecorderIndicator" title="${isRecordingAudio ? 'Recording (Click to stop)' : 'Ready (Click to record)'}" style="cursor: pointer; pointer-events: auto;">
+            <img src="${isRecordingAudio ? 'assets/LibraryItems/RecordingsUI/RedCircleWhileRecording.svg' : 'assets/LibraryItems/RecordingsUI/NormalRedCircle.svg'}" id="homeRecorderIndicatorImg"
+              alt="Status" />
+          </div>
+        </div>
       </div>
       <div class="home-recordings-list">
         ${recent4.length === 0 ? `
@@ -3377,8 +3485,21 @@ document.addEventListener('DOMContentLoaded', async () => {
       </div>
     `;
 
+    const toggleHomeRecording = (e) => {
+      e.stopPropagation();
+      if (isRecordingAudio) {
+        stopAudioRecording();
+      } else {
+        startAudioRecording();
+      }
+    };
+
     const cassette = document.getElementById('homeRecorderCassetteWidget');
-    if (cassette) cassette.onclick = () => renderRecorderView();
+    if (cassette) cassette.onclick = toggleHomeRecording;
+    const actionBtn = document.getElementById('homeRecorderActionBtn');
+    if (actionBtn) actionBtn.onclick = toggleHomeRecording;
+    const ind = document.getElementById('homeRecorderIndicator');
+    if (ind) ind.onclick = toggleHomeRecording;
 
     layout.querySelectorAll('.home-recording-row').forEach(row => {
       row.onclick = (e) => {
@@ -3401,14 +3522,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!grid) return;
 
     const folders = getFoldersList();
-    const folderNames = folders.map(f => f.name).filter(n => n !== 'All Songs');
-    const displayFolders = folderNames.length > 0 ? folderNames.slice(0, 6) : ['Downloads', 'Music', 'Recordings', 'Documents', 'Audio', 'Favorites'];
+    const folderNames = folders.map(f => f.name).filter(n => n !== 'All Songs' && n !== 'Unsorted');
+    const defaultOrder = ['Recordings', 'Downloads', 'Music 1', 'Music 2', 'Documents'];
+    const displayFolders = [...folderNames];
 
-    while (displayFolders.length < 6) {
-      const fallbacks = ['Downloads', 'Music', 'Recordings', 'Documents', 'Audio', 'Favorites'];
-      const next = fallbacks.find(f => !displayFolders.includes(f)) || `Folder ${displayFolders.length + 1}`;
-      displayFolders.push(next);
-    }
+    defaultOrder.forEach(name => {
+      if (!displayFolders.includes(name)) {
+        displayFolders.push(name);
+      }
+    });
 
     grid.innerHTML = displayFolders.slice(0, 6).map(name => `
       <div class="home-folder-item" data-folder="${escapeHtml(name)}" title="Open ${escapeHtml(name)}">
@@ -6064,10 +6186,18 @@ document.addEventListener('DOMContentLoaded', async () => {
       isRecordingAudio = true;
       const widget = document.getElementById('recorderGraphicWidget');
       if (widget) widget.classList.add('is-recording');
+      const homeWidget = document.getElementById('homeRecorderGraphicWidget');
+      if (homeWidget) homeWidget.classList.add('is-recording');
+      const homeCassette = document.getElementById('homeRecorderCassetteWidget');
+      if (homeCassette) homeCassette.classList.add('is-recording');
 
       const actionBtnImg = document.getElementById('recorderActionBtnImg');
       if (actionBtnImg) {
         actionBtnImg.src = 'assets/LibraryItems/RecordingsUI/StopRecordingBtn.svg';
+      }
+      const homeActionBtnImg = document.getElementById('homeRecorderActionBtnImg');
+      if (homeActionBtnImg) {
+        homeActionBtnImg.src = 'assets/LibraryItems/RecordingsUI/StopRecordingBtn.svg';
       }
 
       const actionBtn = document.getElementById('recorderActionBtn');
@@ -6075,17 +6205,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         actionBtn.title = 'Stop Recording';
         actionBtn.setAttribute('aria-label', 'Stop Recording');
       }
+      const homeActionBtn = document.getElementById('homeRecorderActionBtn');
+      if (homeActionBtn) {
+        homeActionBtn.title = 'Stop Recording';
+        homeActionBtn.setAttribute('aria-label', 'Stop Recording');
+      }
 
       const indicatorImg = document.getElementById('recorderIndicatorImg');
+      const homeIndicatorImg = document.getElementById('homeRecorderIndicatorImg');
       recordingIndicatorState = false;
       if (recordingIndicatorInterval) clearInterval(recordingIndicatorInterval);
       recordingIndicatorInterval = setInterval(() => {
         recordingIndicatorState = !recordingIndicatorState;
-        if (indicatorImg) {
-          indicatorImg.src = recordingIndicatorState
-            ? 'assets/LibraryItems/RecordingsUI/RedCircleWhileRecording.svg'
-            : 'assets/LibraryItems/RecordingsUI/NormalRedCircle.svg';
-        }
+        const iconSrc = recordingIndicatorState
+          ? 'assets/LibraryItems/RecordingsUI/RedCircleWhileRecording.svg'
+          : 'assets/LibraryItems/RecordingsUI/NormalRedCircle.svg';
+        if (indicatorImg) indicatorImg.src = iconSrc;
+        if (homeIndicatorImg) homeIndicatorImg.src = iconSrc;
       }, 500);
 
       showToast('Recording started (MP3)...');
@@ -6100,16 +6236,29 @@ document.addEventListener('DOMContentLoaded', async () => {
     isRecordingAudio = false;
     const widget = document.getElementById('recorderGraphicWidget');
     if (widget) widget.classList.remove('is-recording');
+    const homeWidget = document.getElementById('homeRecorderGraphicWidget');
+    if (homeWidget) homeWidget.classList.remove('is-recording');
+    const homeCassette = document.getElementById('homeRecorderCassetteWidget');
+    if (homeCassette) homeCassette.classList.remove('is-recording');
 
     const actionBtnImg = document.getElementById('recorderActionBtnImg');
     if (actionBtnImg) {
       actionBtnImg.src = 'assets/LibraryItems/RecordingsUI/StartRecordingBtn.svg';
+    }
+    const homeActionBtnImg = document.getElementById('homeRecorderActionBtnImg');
+    if (homeActionBtnImg) {
+      homeActionBtnImg.src = 'assets/LibraryItems/RecordingsUI/StartRecordingBtn.svg';
     }
 
     const actionBtn = document.getElementById('recorderActionBtn');
     if (actionBtn) {
       actionBtn.title = 'Start Recording';
       actionBtn.setAttribute('aria-label', 'Start Recording');
+    }
+    const homeActionBtn = document.getElementById('homeRecorderActionBtn');
+    if (homeActionBtn) {
+      homeActionBtn.title = 'Start Recording';
+      homeActionBtn.setAttribute('aria-label', 'Start Recording');
     }
 
     if (recordingIndicatorInterval) {
@@ -6120,6 +6269,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     const indicatorImg = document.getElementById('recorderIndicatorImg');
     if (indicatorImg) {
       indicatorImg.src = 'assets/LibraryItems/RecordingsUI/NormalRedCircle.svg';
+    }
+    const homeIndicatorImg = document.getElementById('homeRecorderIndicatorImg');
+    if (homeIndicatorImg) {
+      homeIndicatorImg.src = 'assets/LibraryItems/RecordingsUI/NormalRedCircle.svg';
     }
   }
 
@@ -6142,6 +6295,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         if (currentView === 'recorder') {
           renderRecorderView();
+        }
+        if (currentView === 'home') {
+          await renderHomeRecorderSection();
         }
       }
     } catch (err) {
@@ -6514,16 +6670,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     songsListContainer.addEventListener('click', async (e) => {
       // 1. In Multi-Selection Mode
       if (isSelectMode) {
-        const card = e.target.closest('.song-card');
+        const card = e.target.closest('.song-card') || e.target.closest('.masonry-card');
         if (card) {
           e.stopPropagation();
           const trackId = card.dataset.id;
-          if (selectedTrackIds.has(trackId)) {
-            selectedTrackIds.delete(trackId);
-          } else {
-            selectedTrackIds.add(trackId);
+          if (trackId) {
+            if (selectedTrackIds.has(trackId)) {
+              selectedTrackIds.delete(trackId);
+            } else {
+              selectedTrackIds.add(trackId);
+            }
+            updateMultiSelectUI();
           }
-          updateMultiSelectUI();
         }
         return;
       }
@@ -6609,8 +6767,21 @@ document.addEventListener('DOMContentLoaded', async () => {
       // 6. Masonry Grid Card Click (Mode 3 Playback)
       const masonryCard = e.target.closest('.masonry-card');
       if (masonryCard) {
+        if (isSelectMode) {
+          e.stopPropagation();
+          const trackId = String(masonryCard.dataset.id);
+          if (trackId) {
+            if (selectedTrackIds.has(trackId)) {
+              selectedTrackIds.delete(trackId);
+            } else {
+              selectedTrackIds.add(trackId);
+            }
+            updateMultiSelectUI();
+          }
+          return;
+        }
         const trackId = masonryCard.dataset.id;
-        const targetTrackIndex = allTracks.findIndex(t => t.id === trackId);
+        const targetTrackIndex = allTracks.findIndex(t => String(t.id) === String(trackId));
         if (targetTrackIndex !== -1) {
           if (player.currentTrack && player.currentTrack.id === trackId) {
             player.togglePlay();
@@ -7486,9 +7657,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     const artistContextMenu = document.getElementById('artistContextMenu');
     if (artistContextMenu) artistContextMenu.classList.remove('open');
 
-    // Exit selection mode if active
-    if (isSelectMode && typeof exitSelectMode === 'function') {
-      exitSelectMode();
+    // Synchronize selection mode if active
+    if (isSelectMode) {
+      updateMultiSelectUI();
     }
 
     // Hide Home page and restore normal layout
@@ -8676,6 +8847,26 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
       }
 
+      // Dedicated Artist / Library Mini Player Pn (Play Next) Button Handler
+      const artistMiniPnBtn = document.getElementById('artistMiniPnBtn');
+      if (artistMiniPnBtn) {
+        artistMiniPnBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (!player || !player.currentTrack) {
+            showToast('No song playing');
+            return;
+          }
+          if (player.queue) {
+            const curIdx = player.currentIndex >= 0 ? player.currentIndex : 0;
+            player.queue.splice(curIdx + 1, 0, player.currentTrack);
+            if (window.onMusicoQueueChange) window.onMusicoQueueChange();
+            if (window.updateExpandedPlayerUpNext) window.updateExpandedPlayerUpNext();
+            if (window.updateMobileUpNextUI) window.updateMobileUpNextUI();
+            showToast(`"${player.currentTrack.title}" will play next`);
+          }
+        });
+      }
+
       // Dedicated Column View Mini Player Controls & Seeking (Image 2)
       const columnMiniPrevBtn = document.getElementById('columnMiniPrevBtn');
       if (columnMiniPrevBtn) {
@@ -9390,7 +9581,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             const idx = parseInt(item.dataset.queueIndex, 10);
             if (!isNaN(idx)) {
-              player.playTrackAt(idx);
+              if (typeof player.playTrackAt === 'function') {
+                player.playTrackAt(idx);
+              } else if (typeof player.loadAndPlay === 'function') {
+                player.loadAndPlay(idx);
+              }
               renderExpandedPlayerUpNext();
               updateExpandedMediaUI();
               populateExpandedTopAlbums();
@@ -10962,14 +11157,18 @@ document.addEventListener('DOMContentLoaded', async () => {
               showToast(`Removed "${track.title}" from "${playlist ? playlist.name : 'playlist'}"`);
             }
           } else if (action === 'play-next') {
-            const currentIdx = player.currentIndex;
-            const targetIdx = allTracks.findIndex(t => t.id === contextTrackId);
-            if (targetIdx !== -1) {
-              const [moved] = allTracks.splice(targetIdx, 1);
-              allTracks.splice(currentIdx + 1, 0, moved);
-              player.setQueue(allTracks, player.currentIndex, false);
-              if (currentView === 'all_songs') renderSongList();
-              showToast(`"${track.title}" will play next`);
+            const targetTrack = allTracks.find(t => String(t.id) === String(contextTrackId)) || track;
+            if (targetTrack) {
+              if (!player.queue || player.queue.length === 0) {
+                player.setQueue([targetTrack], 0, false);
+              } else {
+                const currentIdx = player.currentIndex >= 0 ? player.currentIndex : 0;
+                player.queue.splice(currentIdx + 1, 0, targetTrack);
+              }
+              if (window.onMusicoQueueChange) window.onMusicoQueueChange();
+              if (window.updateExpandedPlayerUpNext) window.updateExpandedPlayerUpNext();
+              if (window.updateMobileUpNextUI) window.updateMobileUpNextUI();
+              showToast(`"${targetTrack.title}" will play next`);
             }
           } else if (action === 'info') {
             alert(`Title: ${track.title}\nArtist: ${track.artist || 'Unknown'}\nAlbum: ${track.album || 'Unknown'}\nDuration: ${track.formattedDuration || 'Unknown'}`);
@@ -11207,20 +11406,23 @@ document.addEventListener('DOMContentLoaded', async () => {
       // =========================================================================
       function openSelectMode(initialTrackId) {
         isSelectMode = true;
+        document.body.classList.add('select-mode-active');
         selectedTrackIds.clear();
         if (initialTrackId) {
-          selectedTrackIds.add(initialTrackId);
+          selectedTrackIds.add(String(initialTrackId));
         }
         updateMultiSelectUI();
       }
 
       function exitSelectMode() {
         isSelectMode = false;
+        document.body.classList.remove('select-mode-active');
         selectedTrackIds.clear();
         updateMultiSelectUI();
       }
 
       function updateMultiSelectUI() {
+        document.body.classList.toggle('select-mode-active', isSelectMode);
         const bar = document.getElementById('multiSelectActionBar');
         const count = document.getElementById('multiSelectCount');
         if (bar) bar.classList.toggle('visible', isSelectMode);
@@ -11228,8 +11430,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         if (songsListContainer) {
           songsListContainer.classList.toggle('select-mode', isSelectMode);
-          songsListContainer.querySelectorAll('.song-card').forEach(card => {
-            const id = card.dataset.id;
+          songsListContainer.querySelectorAll('.song-card, .masonry-card').forEach(card => {
+            const id = String(card.dataset.id);
+            card.classList.toggle('selected', selectedTrackIds.has(id));
+          });
+        }
+
+        const unifiedScroll = document.getElementById('columnViewUnifiedScroll');
+        if (unifiedScroll) {
+          unifiedScroll.classList.toggle('select-mode', isSelectMode);
+          unifiedScroll.querySelectorAll('.masonry-card').forEach(card => {
+            const id = String(card.dataset.id);
             card.classList.toggle('selected', selectedTrackIds.has(id));
           });
         }
@@ -11246,7 +11457,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (selectedTrackIds.size === currentList.length) {
             selectedTrackIds.clear();
           } else {
-            currentList.forEach(t => selectedTrackIds.add(t.id));
+            currentList.forEach(t => selectedTrackIds.add(String(t.id)));
           }
           updateMultiSelectUI();
         });

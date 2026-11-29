@@ -406,6 +406,13 @@ class MusicPlayer {
   }
 
   /**
+   * Play track by index in queue (alias for loadAndPlay)
+   */
+  async playTrackAt(index) {
+    return this.loadAndPlay(index);
+  }
+
+  /**
    * Explicit Pause (safe wrapper for Voice Assistant & Shortcuts)
    */
   pause() {
