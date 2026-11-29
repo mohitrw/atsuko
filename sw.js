@@ -1,9 +1,10 @@
 /**
- * Atsuko - PWA Offline Service Worker (v166)
- * Pure offline app shell caching. Never caches user data.
+ * Atsuko - PWA Offline Service Worker (v167)
+ * High-performance offline app shell caching with instant-update delivery.
+ * Never caches user audio tracks, files, or database entries.
  */
 
-const CACHE_NAME = 'atsuko-cache-v166';
+const CACHE_NAME = 'atsuko-cache-v167';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -88,7 +89,7 @@ const STATIC_ASSETS = [
   './assets/LibraryItems/SongFullView.svg'
 ];
 
-// Install Event - Pre-cache core assets safely
+// Install Event - Pre-cache core assets safely and activate immediately
 self.addEventListener('install', (e) => {
   self.skipWaiting();
   e.waitUntil(
@@ -100,13 +101,14 @@ self.addEventListener('install', (e) => {
   );
 });
 
-// Activate Event - Clean old caches
+// Activate Event - Immediately delete old obsolete caches & take over clients
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys().then((keys) => {
       return Promise.all(
         keys.map((key) => {
           if (key !== CACHE_NAME) {
+            console.log('[Atsuko SW] Purging old cache:', key);
             return caches.delete(key);
           }
         })
@@ -115,14 +117,17 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-// Safe User-Prompted Skip Waiting
+// Safe Client-Triggered Skip Waiting
 self.addEventListener('message', (e) => {
-  if (e.data && e.data.type === 'SKIP_WAITING') {
+  if (e.data && (e.data.type === 'SKIP_WAITING' || e.data === 'skipWaiting')) {
     self.skipWaiting();
   }
 });
 
-// Fetch Event - Stale-while-revalidate / Cache-first
+// Fetch Event - Smart Multi-Tier Strategy:
+// 1. Navigation (HTML): Network-First (with no-cache check) so users ALWAYS get the latest deployed version, offline fallback
+// 2. Scripts & Styles (.js, .css): Version-aware matching so query string bumps (?v=167) immediately pull newest code
+// 3. Static Assets (images, fonts, audio): Cache-first with background revalidation
 self.addEventListener('fetch', (e) => {
   // Skip non-GET, blob/data, and external analytics requests
   if (
@@ -135,17 +140,77 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
+  const url = new URL(e.request.url);
+
+  // Tier 1: Navigation / HTML document requests -> Network-First
+  const isNavigation = e.request.mode === 'navigate' ||
+    e.request.destination === 'document' ||
+    (e.request.headers.get('accept') && e.request.headers.get('accept').includes('text/html'));
+
+  if (isNavigation) {
+    e.respondWith(
+      fetch(e.request, { cache: 'no-cache' })
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const clone = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(e.request, clone));
+          }
+          return networkResponse;
+        })
+        .catch(async () => {
+          // Offline fallback
+          const cached = await caches.match('./index.html') || await caches.match('./');
+          return cached || new Response('Offline - Please reconnect to Atsuko', {
+            status: 503,
+            headers: { 'Content-Type': 'text/plain' }
+          });
+        })
+    );
+    return;
+  }
+
+  // Tier 2: App Code Scripts & CSS -> Version-aware matching
+  const isAppCode = url.pathname.endsWith('.js') || url.pathname.endsWith('.css');
+  if (isAppCode) {
+    e.respondWith(
+      caches.match(e.request).then((exactMatch) => {
+        if (exactMatch) {
+          // Revalidate in background
+          fetch(e.request).then((netRes) => {
+            if (netRes && netRes.status === 200) {
+              caches.open(CACHE_NAME).then((cache) => cache.put(e.request, netRes));
+            }
+          }).catch(() => {});
+          return exactMatch;
+        }
+
+        // Not in cache (new version query param): fetch from network first
+        return fetch(e.request)
+          .then((netRes) => {
+            if (netRes && netRes.status === 200) {
+              const clone = netRes.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(e.request, clone));
+            }
+            return netRes;
+          })
+          .catch(() => caches.match(e.request, { ignoreSearch: true }));
+      })
+    );
+    return;
+  }
+
+  // Tier 3: Static Assets (Images, Icons, Fonts, Audio) -> Cache-first with background revalidation
   e.respondWith(
     caches.match(e.request, { ignoreSearch: true }).then((cachedResponse) => {
       if (cachedResponse) {
-        // Background refresh
         fetch(e.request).then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200) {
             caches.open(CACHE_NAME).then((cache) => cache.put(e.request, networkResponse));
           }
-        }).catch(() => {/* offline */ });
+        }).catch(() => {/* offline */});
         return cachedResponse;
       }
+
       return fetch(e.request).then((networkResponse) => {
         if (!networkResponse || networkResponse.status !== 200 || networkResponse.type !== 'basic') {
           return networkResponse;
@@ -156,11 +221,6 @@ self.addEventListener('fetch', (e) => {
         });
         return networkResponse;
       });
-    }).catch(() => {
-      if (e.request.mode === 'navigate') {
-        return caches.match('./index.html');
-      }
-      return caches.match(e.request, { ignoreSearch: true });
-    })
+    }).catch(() => caches.match(e.request, { ignoreSearch: true }))
   );
 });

@@ -69,8 +69,8 @@
     rel="stylesheet" />
 
   <!-- App Stylesheet -->
-  <link rel="stylesheet" href="css/style.css?v=166" />
-  <link rel="stylesheet" href="css/rainyLyrics.css?v=166" />
+  <link rel="stylesheet" href="css/style.css?v=167" />
+  <link rel="stylesheet" href="css/rainyLyrics.css?v=167" />
 
   <!-- PWA Web App Manifest & Meta -->
   <link rel="manifest" href="manifest.json" />
@@ -84,6 +84,71 @@
   <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="assets/atsuko-app-icon.svg" />
   <link rel="shortcut icon" href="favicon.ico" />
+
+  <!-- PWA Service Worker Registration & Real-Time Auto-Update Engine -->
+  <script>
+    (function () {
+      if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
+        var refreshing = false;
+
+        // Auto-reload to switch to the newly installed version when Service Worker claims clients
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+          if (!refreshing) {
+            refreshing = true;
+            console.log('[Atsuko] New version activated, reloading to latest...');
+            window.location.reload();
+          }
+        });
+
+        var registerSW = function () {
+          // updateViaCache: 'none' ensures browser bypasses HTTP cache when checking sw.js on GitHub Pages
+          navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' })
+            .then(function (reg) {
+              // Force immediate update check against the server
+              reg.update().catch(function () {});
+
+              // If an updated worker is already waiting, tell it to take over immediately
+              if (reg.waiting) {
+                reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+              }
+
+              // Listen for an incoming new worker
+              reg.addEventListener('updatefound', function () {
+                var newWorker = reg.installing;
+                if (newWorker) {
+                  newWorker.addEventListener('statechange', function () {
+                    if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                      newWorker.postMessage({ type: 'SKIP_WAITING' });
+                    }
+                  });
+                }
+              });
+
+              // Check for updates whenever user returns to the tab or PWA window
+              document.addEventListener('visibilitychange', function () {
+                if (document.visibilityState === 'visible') {
+                  reg.update().catch(function () {});
+                }
+              });
+
+              // Periodic update poll every 10 minutes
+              setInterval(function () {
+                reg.update().catch(function () {});
+              }, 10 * 60 * 1000);
+            })
+            .catch(function (err) {
+              console.warn('[Atsuko] SW registration error:', err);
+            });
+        };
+
+        if (document.readyState === 'complete') {
+          registerSW();
+        } else {
+          window.addEventListener('load', registerSW);
+        }
+      }
+    })();
+  </script>
 </head>
 
 <body data-theme="dark">
@@ -2725,19 +2790,19 @@
   <script src="js/lame.min.js?v=155"></script>
   <script src="js/atuSchema.js?v=155"></script>
   <script src="js/songFingerprint.js?v=155"></script>
-  <script src="js/dataFolderService.js?v=166"></script>
-  <script src="js/folderService.js?v=166"></script>
-  <script src="js/recorderService.js?v=166"></script>
-  <script src="js/onboardingWizard.js?v=166"></script>
+  <script src="js/dataFolderService.js?v=167"></script>
+  <script src="js/folderService.js?v=167"></script>
+  <script src="js/recorderService.js?v=167"></script>
+  <script src="js/onboardingWizard.js?v=167"></script>
 
   <!-- Existing Audio & Player Engine -->
-  <script src="js/id3Parser.js?v=166"></script>
-  <script src="js/fileManager.js?v=166"></script>
-  <script src="js/player.js?v=166"></script>
-  <script src="js/rainyLyrics.js?v=166"></script>
-  <script src="js/app.js?v=166"></script>
-  <script src="js/kwsEngine.js?v=166"></script>
-  <script src="js/voiceAssistant.js?v=166"></script>
+  <script src="js/id3Parser.js?v=167"></script>
+  <script src="js/fileManager.js?v=167"></script>
+  <script src="js/player.js?v=167"></script>
+  <script src="js/rainyLyrics.js?v=167"></script>
+  <script src="js/app.js?v=167"></script>
+  <script src="js/kwsEngine.js?v=167"></script>
+  <script src="js/voiceAssistant.js?v=167"></script>
 </body>
 
 </html>
