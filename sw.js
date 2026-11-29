@@ -1,10 +1,10 @@
 /**
- * Atsuko - PWA Offline Service Worker (v168)
+ * Atsuko - PWA Offline Service Worker (v169)
  * High-performance offline app shell caching with instant-update delivery.
  * Never caches user audio tracks, files, or database entries.
  */
 
-const CACHE_NAME = 'atsuko-cache-v168';
+const CACHE_NAME = 'atsuko-cache-v169';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -95,7 +95,7 @@ self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
       await Promise.allSettled(
-        STATIC_ASSETS.map((url) => cache.add(url))
+        STATIC_ASSETS.map((url) => cache.add(new Request(url, { cache: 'reload' })))
       );
     })
   );
@@ -125,9 +125,9 @@ self.addEventListener('message', (e) => {
 });
 
 // Fetch Event - Smart Multi-Tier Strategy:
-// 1. Navigation (HTML): Network-First (with no-cache check) so users ALWAYS get the latest deployed version, offline fallback
-// 2. Scripts & Styles (.js, .css): Version-aware matching so query string bumps (?v=167) immediately pull newest code
-// 3. Static Assets (images, fonts, audio): Cache-first with background revalidation
+// 1. Navigation (HTML) & Manifest: Network-First (with no-cache check) so users ALWAYS get the latest deployed version, offline fallback
+// 2. Scripts & Styles (.js, .css): Version-aware matching so query string bumps (?v=169) immediately pull newest code
+// 3. Static Assets (images, fonts, audio): Exact version cache check with background revalidation
 self.addEventListener('fetch', (e) => {
   // Skip non-GET, blob/data, and external analytics requests
   if (
@@ -142,12 +142,13 @@ self.addEventListener('fetch', (e) => {
 
   const url = new URL(e.request.url);
 
-  // Tier 1: Navigation / HTML document requests -> Network-First
+  // Tier 1: Navigation / HTML document requests & Manifest -> Network-First
   const isNavigation = e.request.mode === 'navigate' ||
     e.request.destination === 'document' ||
     (e.request.headers.get('accept') && e.request.headers.get('accept').includes('text/html'));
+  const isManifest = url.pathname.endsWith('manifest.json');
 
-  if (isNavigation) {
+  if (isNavigation || isManifest) {
     e.respondWith(
       fetch(e.request, { cache: 'no-cache' })
         .then((networkResponse) => {
@@ -159,7 +160,7 @@ self.addEventListener('fetch', (e) => {
         })
         .catch(async () => {
           // Offline fallback
-          const cached = await caches.match('./index.html') || await caches.match('./');
+          const cached = await caches.match(e.request) || await caches.match('./index.html') || await caches.match('./');
           return cached || new Response('Offline - Please reconnect to Atsuko', {
             status: 503,
             headers: { 'Content-Type': 'text/plain' }
@@ -199,28 +200,28 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Tier 3: Static Assets (Images, Icons, Fonts, Audio) -> Cache-first with background revalidation
+  // Tier 3: Static Assets (Images, Icons, Fonts, Audio) -> Exact version match first, network fallback
   e.respondWith(
-    caches.match(e.request, { ignoreSearch: true }).then((cachedResponse) => {
-      if (cachedResponse) {
+    caches.match(e.request).then((exactMatch) => {
+      if (exactMatch) {
+        // Revalidate in background
         fetch(e.request).then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200) {
             caches.open(CACHE_NAME).then((cache) => cache.put(e.request, networkResponse));
           }
-        }).catch(() => {/* offline */});
-        return cachedResponse;
+        }).catch(() => {});
+        return exactMatch;
       }
 
+      // If exact version not yet cached, fetch fresh from network
       return fetch(e.request).then((networkResponse) => {
-        if (!networkResponse || networkResponse.status !== 200 || networkResponse.type !== 'basic') {
+        if (!networkResponse || networkResponse.status !== 200) {
           return networkResponse;
         }
-        const responseToCache = networkResponse.clone();
-        caches.open(CACHE_NAME).then((cache) => {
-          cache.put(e.request, responseToCache);
-        });
+        const clone = networkResponse.clone();
+        caches.open(CACHE_NAME).then((cache) => cache.put(e.request, clone));
         return networkResponse;
-      });
-    }).catch(() => caches.match(e.request, { ignoreSearch: true }))
+      }).catch(() => caches.match(e.request, { ignoreSearch: true }));
+    })
   );
 });
