@@ -6919,14 +6919,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // Show Toast notification
-  function showToast(msg) {
+  let toastTimer = null;
+  function showToast(msg, duration = 3000) {
     if (!toastMessage) return;
     toastMessage.textContent = msg;
     toastMessage.classList.add('visible');
-    setTimeout(() => {
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
       toastMessage.classList.remove('visible');
-    }, 3000);
+      toastTimer = null;
+    }, duration);
   }
+  window.showToast = showToast;
 
   // Universal Add Music Controller (PRD Section 5.3 & 6.2)
   let pendingFilesToAdd = [];
@@ -12462,20 +12466,59 @@ document.addEventListener('DOMContentLoaded', async () => {
               if (e.target === feedbackModal) feedbackModal.classList.remove('open');
             });
           }
+          if (feedbackTextarea && submitFeedbackBtn) {
+            feedbackTextarea.addEventListener('keydown', (e) => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                submitFeedbackBtn.click();
+              }
+            });
+          }
           if (submitFeedbackBtn && feedbackModal) {
             submitFeedbackBtn.addEventListener('click', async () => {
               const text = feedbackTextarea ? feedbackTextarea.value.trim() : '';
               if (!text) {
-                showToast('Please enter your feedback first');
+                showToast('Please enter your feedback first ✨', 3000);
                 return;
               }
+
+              // Close modal immediately and clear textarea for a snappy, seamless experience
+              feedbackModal.classList.remove('open');
+              if (feedbackTextarea) feedbackTextarea.value = '';
+
+              // Persist locally as offline-safe backup
               try {
                 const existing = JSON.parse(localStorage.getItem('musico_user_feedback') || '[]');
                 existing.push({ text, timestamp: Date.now() });
                 localStorage.setItem('musico_user_feedback', JSON.stringify(existing));
               } catch (e) { }
 
-              showToast('Thank you for your feedback!');
+              // Asynchronously dispatch to Web3Forms without redirecting or opening any external pages
+              try {
+                const username = (window.dataFolderService && window.dataFolderService.username) ||
+                  localStorage.getItem('musico_profile_username') ||
+                  'Atsuko User';
+
+                await fetch('https://api.web3forms.com/submit', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json'
+                  },
+                  body: JSON.stringify({
+                    access_key: 'c0863049-bf4f-4eb8-ac37-9a77fce78020',
+                    name: username,
+                    subject: 'New Feedback from Atsuko Player',
+                    from_name: 'Atsuko Music Player',
+                    message: text
+                  })
+                });
+              } catch (err) {
+                // Network error / offline - safely handled, already backed up locally
+              }
+
+              // Funky confirmation pop-up following Atsuko UI design with a single emoji
+              showToast("Feedback submitted! Thanks for tuning Atsuko's vibes ✨", 4000);
             });
           }
 
