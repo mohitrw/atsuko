@@ -12909,6 +12909,220 @@ document.addEventListener('DOMContentLoaded', async () => {
               if (e.target === feedbackModal) feedbackModal.classList.remove('open');
             });
           }
+          // =====================================================================
+          // OFFLINE-RESILIENT WEB3FORMS FEEDBACK OUTBOX (IndexedDB)
+          // =====================================================================
+          const FEEDBACK_IDB_NAME = 'AtsukoFeedbackDB';
+          const FEEDBACK_IDB_VERSION = 1;
+          const FEEDBACK_STORE_NAME = 'pending_feedback';
+          const FEEDBACK_LS_QUEUE_KEY = 'atsuko_pending_feedback_queue';
+          const WEB3FORMS_ACCESS_KEY = 'c0863049-bf4f-4eb8-ac37-9a77fce78020';
+          let feedbackDbPromise = null;
+          let isFlushingFeedbackQueue = false;
+          let feedbackRetryTimer = null;
+
+          function openFeedbackIDB() {
+            if (feedbackDbPromise) return feedbackDbPromise;
+            feedbackDbPromise = new Promise((resolve) => {
+              if (!('indexedDB' in window)) {
+                resolve(null);
+                return;
+              }
+              try {
+                const req = indexedDB.open(FEEDBACK_IDB_NAME, FEEDBACK_IDB_VERSION);
+                req.onupgradeneeded = (e) => {
+                  const db = e.target.result;
+                  if (!db.objectStoreNames.contains(FEEDBACK_STORE_NAME)) {
+                    db.createObjectStore(FEEDBACK_STORE_NAME, { keyPath: 'id' });
+                  }
+                };
+                req.onsuccess = (e) => resolve(e.target.result);
+                req.onerror = () => resolve(null);
+              } catch (_) {
+                resolve(null);
+              }
+            });
+            return feedbackDbPromise;
+          }
+
+          async function savePendingFeedbackItem(item) {
+            const db = await openFeedbackIDB();
+            if (db) {
+              const saved = await new Promise((resolve) => {
+                try {
+                  const tx = db.transaction(FEEDBACK_STORE_NAME, 'readwrite');
+                  tx.objectStore(FEEDBACK_STORE_NAME).put(item);
+                  tx.oncomplete = () => resolve(true);
+                  tx.onerror = () => resolve(false);
+                  tx.onabort = () => resolve(false);
+                } catch (_) {
+                  resolve(false);
+                }
+              });
+              if (saved) return;
+            }
+            // Fallback to localStorage only if IndexedDB is unavailable
+            try {
+              const list = JSON.parse(localStorage.getItem(FEEDBACK_LS_QUEUE_KEY) || '[]');
+              if (!list.some(x => x && x.id === item.id)) {
+                list.push(item);
+                localStorage.setItem(FEEDBACK_LS_QUEUE_KEY, JSON.stringify(list));
+              }
+            } catch (_) { }
+          }
+
+          async function getAllPendingFeedbackItems() {
+            const db = await openFeedbackIDB();
+            const items = [];
+            if (db) {
+              const idbItems = await new Promise((resolve) => {
+                try {
+                  const tx = db.transaction(FEEDBACK_STORE_NAME, 'readonly');
+                  const req = tx.objectStore(FEEDBACK_STORE_NAME).getAll();
+                  req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+                  req.onerror = () => resolve([]);
+                } catch (_) {
+                  resolve([]);
+                }
+              });
+              items.push(...idbItems);
+            }
+            try {
+              const lsItems = JSON.parse(localStorage.getItem(FEEDBACK_LS_QUEUE_KEY) || '[]');
+              if (Array.isArray(lsItems)) {
+                for (const x of lsItems) {
+                  if (x && x.id && !items.some(i => i.id === x.id)) {
+                    items.push(x);
+                  }
+                }
+              }
+            } catch (_) { }
+            return items.sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
+          }
+
+          async function removePendingFeedbackItem(id) {
+            if (!id) return;
+            const db = await openFeedbackIDB();
+            if (db) {
+              await new Promise((resolve) => {
+                try {
+                  const tx = db.transaction(FEEDBACK_STORE_NAME, 'readwrite');
+                  tx.objectStore(FEEDBACK_STORE_NAME).delete(id);
+                  tx.oncomplete = () => resolve();
+                  tx.onerror = () => resolve();
+                  tx.onabort = () => resolve();
+                } catch (_) {
+                  resolve();
+                }
+              });
+            }
+            try {
+              const lsItems = JSON.parse(localStorage.getItem(FEEDBACK_LS_QUEUE_KEY) || '[]');
+              if (Array.isArray(lsItems) && lsItems.length > 0) {
+                const next = lsItems.filter(x => x && x.id !== id);
+                localStorage.setItem(FEEDBACK_LS_QUEUE_KEY, JSON.stringify(next));
+              }
+            } catch (_) { }
+          }
+
+          async function dispatchFeedbackToWeb3Forms(item) {
+            if (!item || !item.message) return false;
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
+            try {
+              const wasQueuedOffline = item.createdAtMs && (Date.now() - item.createdAtMs > 15000);
+              const payloadMessage = wasQueuedOffline
+                ? `${item.message}\n\n[Submitted offline on ${new Date(item.createdAtMs).toLocaleString()}]`
+                : item.message;
+
+              const response = await fetch('https://api.web3forms.com/submit', {
+                method: 'POST',
+                cache: 'no-store',
+                signal: controller ? controller.signal : undefined,
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Accept': 'application/json'
+                },
+                body: JSON.stringify({
+                  access_key: WEB3FORMS_ACCESS_KEY,
+                  name: item.name || 'Atsuko User',
+                  subject: item.subject || `New Feedback from Atsuko (${item.name || 'Atsuko User'})`,
+                  from_name: 'Atsuko Music Player',
+                  message: payloadMessage
+                })
+              });
+
+              if (!response.ok) return false;
+              const result = await response.json().catch(() => null);
+              return Boolean(result && result.success === true);
+            } catch (_) {
+              return false;
+            } finally {
+              if (timeoutId) clearTimeout(timeoutId);
+            }
+          }
+
+          async function flushPendingFeedbackQueue(isRetry = false) {
+            if (isFlushingFeedbackQueue) return;
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+            isFlushingFeedbackQueue = true;
+            let hasRemainingFailure = false;
+
+            try {
+              const pending = await getAllPendingFeedbackItems();
+              for (const item of pending) {
+                if (typeof navigator !== 'undefined' && navigator.onLine === false) break;
+
+                let delivered = await dispatchFeedbackToWeb3Forms(item);
+                // Immediate single retry on transient first-request drop while online
+                if (!delivered && navigator.onLine !== false) {
+                  await new Promise(r => setTimeout(r, 1200));
+                  if (navigator.onLine !== false) {
+                    delivered = await dispatchFeedbackToWeb3Forms(item);
+                  }
+                }
+
+                if (delivered) {
+                  await removePendingFeedbackItem(item.id);
+                } else {
+                  hasRemainingFailure = true;
+                }
+              }
+            } finally {
+              isFlushingFeedbackQueue = false;
+            }
+
+            // If still online and an item failed (e.g. momentary API hiccup), schedule one automatic retry
+            if (hasRemainingFailure && !isRetry && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+              if (feedbackRetryTimer) clearTimeout(feedbackRetryTimer);
+              feedbackRetryTimer = setTimeout(() => {
+                feedbackRetryTimer = null;
+                flushPendingFeedbackQueue(true);
+              }, 5000);
+            }
+          }
+
+          // Automatically deliver any offline-queued feedback as soon as internet reconnects or app wakes
+          window.addEventListener('online', () => {
+            flushPendingFeedbackQueue(false);
+          });
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+              flushPendingFeedbackQueue(false);
+            }
+          });
+          setInterval(() => {
+            if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+              flushPendingFeedbackQueue(false);
+            }
+          }, 60000);
+          setTimeout(() => {
+            if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+              flushPendingFeedbackQueue(false);
+            }
+          }, 1500);
+
           if (feedbackTextarea && submitFeedbackBtn) {
             feedbackTextarea.addEventListener('keydown', (e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -12929,39 +13143,39 @@ document.addEventListener('DOMContentLoaded', async () => {
               feedbackModal.classList.remove('open');
               if (feedbackTextarea) feedbackTextarea.value = '';
 
-              // Persist locally as offline-safe backup
+              const nowMs = Date.now();
+              const username = (window.dataFolderService && window.dataFolderService.cachedData?.profile?.username) ||
+                localStorage.getItem('musico_profile_username') ||
+                localStorage.getItem('musico_profile_name') ||
+                'Atsuko User';
+
+              // Keep local history backup
               try {
                 const existing = JSON.parse(localStorage.getItem('musico_user_feedback') || '[]');
-                existing.push({ text, timestamp: Date.now() });
+                existing.push({ text, timestamp: nowMs });
                 localStorage.setItem('musico_user_feedback', JSON.stringify(existing));
               } catch (e) { }
 
-              // Asynchronously dispatch to Web3Forms without redirecting or opening any external pages
-              try {
-                const username = (window.dataFolderService && window.dataFolderService.username) ||
-                  localStorage.getItem('musico_profile_username') ||
-                  'Atsuko User';
+              const feedbackItem = {
+                id: 'fb_' + nowMs + '_' + Math.random().toString(36).slice(2, 8),
+                name: username,
+                subject: `Atsuko Feedback from ${username} (${new Date(nowMs).toLocaleString()})`,
+                from_name: 'Atsuko Music Player',
+                message: text,
+                createdAtMs: nowMs
+              };
 
-                await fetch('https://api.web3forms.com/submit', {
-                  method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json'
-                  },
-                  body: JSON.stringify({
-                    access_key: 'c0863049-bf4f-4eb8-ac37-9a77fce78020',
-                    name: username,
-                    subject: 'New Feedback from Atsuko Player',
-                    from_name: 'Atsuko Music Player',
-                    message: text
-                  })
-                });
-              } catch (err) {
-                // Network error / offline - safely handled, already backed up locally
+              // Save to IndexedDB outbox BEFORE network dispatch so nothing is ever lost offline or on crash
+              await savePendingFeedbackItem(feedbackItem);
+
+              // Show funky Atsuko-themed confirmation toast immediately
+              if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                showToast("Saved offline! We'll auto-send your feedback once you're online ✨", 4500);
+              } else {
+                showToast("Feedback submitted! Thanks for tuning Atsuko's vibes ✨", 4000);
+                // Dispatch via reliable outbox queue (handles verification & automatic retries)
+                flushPendingFeedbackQueue(false);
               }
-
-              // Funky confirmation pop-up following Atsuko UI design with a single emoji
-              showToast("Feedback submitted! Thanks for tuning Atsuko's vibes ✨", 4000);
             });
           }
 

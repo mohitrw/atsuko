@@ -1,10 +1,10 @@
 /**
- * Atsuko - PWA Offline Service Worker (v172)
+ * Atsuko - PWA Offline Service Worker (v173)
  * High-performance offline app shell caching with instant-update delivery.
  * Never caches user audio tracks, files, or database entries.
  */
 
-const CACHE_NAME = 'atsuko-cache-v172';
+const CACHE_NAME = 'atsuko-cache-v173';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -129,13 +129,14 @@ self.addEventListener('message', (e) => {
 // 2. Scripts & Styles (.js, .css): Version-aware matching so query string bumps (?v=169) immediately pull newest code
 // 3. Static Assets (images, fonts, audio): Exact version cache check with background revalidation
 self.addEventListener('fetch', (e) => {
-  // Skip non-GET, blob/data, and external analytics requests
+  // Skip non-GET, blob/data, external analytics, and feedback API requests
   if (
     e.request.method !== 'GET' ||
     e.request.url.startsWith('blob:') ||
     e.request.url.startsWith('data:') ||
     e.request.url.includes('googletagmanager.com') ||
-    e.request.url.includes('google-analytics.com')
+    e.request.url.includes('google-analytics.com') ||
+    e.request.url.includes('web3forms.com')
   ) {
     return;
   }
