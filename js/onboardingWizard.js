@@ -343,8 +343,12 @@
         window.FileManager.sortTracks(window.allTracks);
       }
 
+      if (window.healPlaylistsAndFoldersWithLiveTracks) {
+        await window.healPlaylistsAndFoldersWithLiveTracks();
+      }
+
       if (window.syncToAtu) {
-        window.syncToAtu(true);
+        await window.syncToAtu(true);
       }
 
       const songStatusEl = document.getElementById('welcomeAddMusicStatus');
@@ -593,7 +597,7 @@
         selectSongsBtn.onclick = async () => {
           cleanup();
           if (this.onRestoreCallback) {
-            this.onRestoreCallback(data, false);
+            await this.onRestoreCallback(data, false);
           }
           if (typeof window.openAddMusicModal === 'function') {
             window.openAddMusicModal();
@@ -602,10 +606,10 @@
       }
 
       if (skipRestoreBtn) {
-        skipRestoreBtn.onclick = () => {
+        skipRestoreBtn.onclick = async () => {
           cleanup();
           if (this.onRestoreCallback) {
-            this.onRestoreCallback(data, false);
+            await this.onRestoreCallback(data, false);
           }
         };
       }

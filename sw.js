@@ -1,10 +1,10 @@
 /**
- * Atsuko - PWA Offline Service Worker (v171)
+ * Atsuko - PWA Offline Service Worker (v172)
  * High-performance offline app shell caching with instant-update delivery.
  * Never caches user audio tracks, files, or database entries.
  */
 
-const CACHE_NAME = 'atsuko-cache-v171';
+const CACHE_NAME = 'atsuko-cache-v172';
 const STATIC_ASSETS = [
   './',
   './index.html',

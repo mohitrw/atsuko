@@ -356,6 +356,398 @@ document.addEventListener('DOMContentLoaded', async () => {
   // ATSUKO V1 - ATU PERSISTENCE & DATA FOLDER COORDINATOR
   // =========================================================================
 
+  function upsertOriginalAtuPlaylist(pl) {
+    if (!window.dataFolderService || !pl || !pl.name) return;
+    if (!Array.isArray(window.dataFolderService.originalAtuPlaylists)) {
+      window.dataFolderService.originalAtuPlaylists = [];
+    }
+    const tids = Array.isArray(pl.trackIds) ? [...pl.trackIds] : (Array.isArray(pl.songIds) ? [...pl.songIds] : []);
+    const copy = { ...pl, trackIds: tids, songIds: [...tids] };
+    const nameKey = pl.name.trim().toLowerCase();
+    const idx = window.dataFolderService.originalAtuPlaylists.findIndex(
+      p => p && (p.id === pl.id || (p.name && p.name.trim().toLowerCase() === nameKey))
+    );
+    if (idx !== -1) {
+      window.dataFolderService.originalAtuPlaylists[idx] = copy;
+    } else {
+      window.dataFolderService.originalAtuPlaylists.push(copy);
+    }
+  }
+
+  function removeOriginalAtuPlaylist(plOrId, oldName = null) {
+    if (!window.dataFolderService) return;
+    const plId = typeof plOrId === 'object' && plOrId ? plOrId.id : plOrId;
+    const plName = typeof plOrId === 'object' && plOrId && plOrId.name ? plOrId.name.trim().toLowerCase() : null;
+    const oldNameKey = oldName ? String(oldName).trim().toLowerCase() : null;
+    const matchesTarget = (p) => {
+      if (!p) return false;
+      if (plId && p.id === plId) return true;
+      const pName = p.name ? p.name.trim().toLowerCase() : null;
+      if (plName && pName === plName) return true;
+      if (oldNameKey && pName === oldNameKey) return true;
+      return false;
+    };
+    if (Array.isArray(window.dataFolderService.originalAtuPlaylists)) {
+      window.dataFolderService.originalAtuPlaylists = window.dataFolderService.originalAtuPlaylists.filter(p => !matchesTarget(p));
+    }
+    if (window.dataFolderService.cachedData && Array.isArray(window.dataFolderService.cachedData.playlists)) {
+      window.dataFolderService.cachedData.playlists = window.dataFolderService.cachedData.playlists.filter(p => !matchesTarget(p));
+    }
+  }
+
+  async function healPlaylistsAndFoldersWithLiveTracks(sourceSongsPool = [], sourceFavs = []) {
+    const liveTracks = allTracks.filter(t => t && !t.isMissing);
+    if (liveTracks.length === 0) return false;
+
+    const poolMap = new Map();
+    const addPool = (arr) => {
+      if (!Array.isArray(arr)) return;
+      for (const s of arr) {
+        if (s && s.id && !poolMap.has(s.id)) {
+          poolMap.set(s.id, s);
+        }
+      }
+    };
+    addPool(sourceSongsPool);
+    if (window.dataFolderService) {
+      addPool(window.dataFolderService.originalAtuSongs);
+      if (window.dataFolderService.cachedData) {
+        addPool(window.dataFolderService.cachedData.songs);
+      }
+    }
+
+    const extractBase = (str) => {
+      if (!str) return '';
+      return String(str).split(/[\/\\]/).pop().trim().toLowerCase();
+    };
+    const stripExt = (str) => str.replace(/\.[^/.]+$/, '').trim();
+    const stripLeadingNum = (str) => str.replace(/^(\d{1,3}[\s\.\-_]+)+/, '').trim().toLowerCase();
+
+    function findLiveTrackForAtuSong(oldSong) {
+      if (!oldSong) return null;
+      // 1. Exact ID match
+      let match = liveTracks.find(t => t.id === oldSong.id);
+      if (match) return match;
+
+      const oldHash = oldSong.fingerprint?.hash;
+      const oldSize = oldSong.fingerprint?.size || 0;
+      const oldTitle = (oldSong.title || '').trim().toLowerCase();
+      const oldArtist = (oldSong.artist || '').trim().toLowerCase();
+      const oldFile = extractBase(oldSong.fingerprint?.name || oldSong.relativePath || '');
+      const oldFileNoExt = stripExt(oldFile);
+
+      // 2. Fingerprint hash match (non-trivial hash)
+      if (oldHash && !oldHash.startsWith('size_0_')) {
+        match = liveTracks.find(t => t.fingerprint?.hash && t.fingerprint.hash === oldHash);
+        if (match) return match;
+      }
+
+      // 3. Exact filename + exact/close size
+      if (oldFile && oldSize > 0) {
+        match = liveTracks.find(t => {
+          const tSize = t.fileBlob?.size || t.fingerprint?.size || 0;
+          const tFile = extractBase(t.fileBlob?.name || t.relativePath || t.fingerprint?.name || '');
+          return tSize > 0 && Math.abs(tSize - oldSize) < 100 && (tFile === oldFile || stripExt(tFile) === oldFileNoExt);
+        });
+        if (match) return match;
+      }
+
+      // 4. Title + exact/close size
+      if (oldTitle && oldSize > 0) {
+        match = liveTracks.find(t => {
+          const tSize = t.fileBlob?.size || t.fingerprint?.size || 0;
+          const tTitle = (t.title || '').trim().toLowerCase();
+          return tSize > 0 && Math.abs(tSize - oldSize) < 100 && tTitle === oldTitle;
+        });
+        if (match) return match;
+      }
+
+      // 5. Filename / stripped basename match
+      if (oldFileNoExt) {
+        match = liveTracks.find(t => {
+          const tFile = extractBase(t.fileBlob?.name || t.relativePath || t.fingerprint?.name || '');
+          const tFileNoExt = stripExt(tFile);
+          return tFile === oldFile || tFileNoExt === oldFileNoExt || (oldFileNoExt.length > 2 && stripLeadingNum(tFileNoExt) === stripLeadingNum(oldFileNoExt));
+        });
+        if (match) return match;
+      }
+
+      // 6. Title + Artist match
+      if (oldTitle) {
+        match = liveTracks.find(t => {
+          const tTitle = (t.title || '').trim().toLowerCase();
+          const tArtist = (t.artist || '').trim().toLowerCase();
+          return tTitle === oldTitle && (!oldArtist || !tArtist || oldArtist === 'unknown' || tArtist === 'unknown' || tArtist === oldArtist);
+        });
+        if (match) return match;
+      }
+
+      // 7. SongFingerprint match score
+      if (window.SongFingerprint) {
+        for (const t of liveTracks) {
+          if (t.fileBlob && window.SongFingerprint.getMatchScore(t.fileBlob, oldSong) > 0) {
+            return t;
+          }
+        }
+      }
+
+      // 8. Exact title fallback
+      if (oldTitle) {
+        match = liveTracks.find(t => (t.title || '').trim().toLowerCase() === oldTitle);
+        if (match) return match;
+      }
+
+      return null;
+    }
+
+    function resolveLiveTrackId(tid) {
+      if (!tid) return null;
+      if (liveTracks.some(t => t.id === tid)) return tid;
+      const oldSong = poolMap.get(tid);
+      if (oldSong) {
+        const matched = findLiveTrackForAtuSong(oldSong);
+        if (matched) return matched.id;
+      }
+      const strId = String(tid).trim().toLowerCase();
+      const directByTitle = liveTracks.find(t => (t.title || '').trim().toLowerCase() === strId);
+      return directByTitle ? directByTitle.id : null;
+    }
+
+    let didHeal = false;
+
+    // Heal Favourites & track metadata (folderId, playCount) from .atu songs pool
+    let currentFavs = getFavouriteTrackIds();
+    const favSet = new Set();
+    let favsChanged = false;
+    for (const fid of currentFavs) {
+      const resolved = resolveLiveTrackId(fid);
+      if (resolved && resolved !== fid) {
+        favSet.add(resolved);
+        favsChanged = true;
+      } else {
+        favSet.add(fid);
+      }
+    }
+    if (Array.isArray(sourceFavs)) {
+      for (const sfid of sourceFavs) {
+        const resolved = resolveLiveTrackId(sfid);
+        if (resolved && !favSet.has(resolved)) {
+          favSet.add(resolved);
+          favsChanged = true;
+        }
+      }
+    }
+    for (const s of poolMap.values()) {
+      if (s.favourite) {
+        const matched = findLiveTrackForAtuSong(s);
+        if (matched && !favSet.has(matched.id)) {
+          favSet.add(matched.id);
+          favsChanged = true;
+        }
+      }
+    }
+    if (favsChanged) {
+      try {
+        localStorage.setItem(FAVOURITES_STORAGE_KEY, JSON.stringify(Array.from(favSet)));
+      } catch (e) { }
+      didHeal = true;
+    }
+
+    // Heal Folders in folderService
+    if (window.folderService) {
+      const folders = window.folderService.getAllFolders();
+      for (const f of folders) {
+        if (!f || (f.name && f.name.trim().toLowerCase() === 'recordings')) continue;
+        const rawSids = Array.isArray(f.songIds) ? f.songIds : [];
+        const newSids = [];
+        const seenSids = new Set();
+        let fChanged = false;
+        for (const sid of rawSids) {
+          const resolved = resolveLiveTrackId(sid) || sid;
+          if (resolved !== sid) fChanged = true;
+          if (resolved && !seenSids.has(resolved)) {
+            seenSids.add(resolved);
+            newSids.push(resolved);
+            const lt = liveTracks.find(t => t.id === resolved);
+            if (lt && !lt.folderId) {
+              lt.folderId = f.id;
+            }
+          }
+        }
+        if (fChanged || newSids.length !== rawSids.length) {
+          f.songIds = newSids;
+          didHeal = true;
+        }
+      }
+    }
+
+    // Also ensure any live track matched to an .atu song inherits folderId / playCount if missing
+    for (const s of poolMap.values()) {
+      const matched = findLiveTrackForAtuSong(s);
+      if (matched) {
+        if ((s.playCount || 0) > (matched.playCount || 0)) {
+          matched.playCount = s.playCount;
+        }
+        if (s.folderId && !matched.folderId && window.folderService && window.folderService.getFolderById(s.folderId)) {
+          matched.folderId = s.folderId;
+          window.folderService.assignSongsToFolder(s.folderId, [matched.id], allTracks);
+          didHeal = true;
+        }
+      }
+    }
+
+    // Heal all stored Playlists
+    const dbPlaylists = (await fileManager.getPlaylists()) || [];
+    const plByKey = new Map();
+    for (const p of dbPlaylists) {
+      if (p && p.name) {
+        plByKey.set(p.name.trim().toLowerCase(), p);
+      }
+    }
+    if (window.dataFolderService && Array.isArray(window.dataFolderService.originalAtuPlaylists)) {
+      for (const opl of window.dataFolderService.originalAtuPlaylists) {
+        if (!opl || !opl.name) continue;
+        const k = opl.name.trim().toLowerCase();
+        if (!plByKey.has(k)) {
+          const cloned = {
+            ...opl,
+            trackIds: Array.isArray(opl.trackIds) ? [...opl.trackIds] : (Array.isArray(opl.songIds) ? [...opl.songIds] : [])
+          };
+          cloned.songIds = [...cloned.trackIds];
+          plByKey.set(k, cloned);
+          await fileManager.savePlaylist(cloned);
+          didHeal = true;
+        }
+      }
+    }
+
+    const healedPlaylists = Array.from(plByKey.values());
+    for (const pl of healedPlaylists) {
+      const rawIds = Array.isArray(pl.trackIds) ? pl.trackIds : (Array.isArray(pl.songIds) ? pl.songIds : []);
+      const newIds = [];
+      const seenIds = new Set();
+      let plChanged = false;
+
+      for (const tid of rawIds) {
+        const resolved = resolveLiveTrackId(tid) || tid;
+        if (resolved !== tid) plChanged = true;
+        if (resolved && !seenIds.has(resolved)) {
+          seenIds.add(resolved);
+          newIds.push(resolved);
+        }
+      }
+
+      if (plChanged || newIds.length !== rawIds.length || !Array.isArray(pl.trackIds)) {
+        pl.trackIds = newIds;
+        pl.songIds = [...newIds];
+        await fileManager.savePlaylist(pl);
+        upsertOriginalAtuPlaylist(pl);
+        didHeal = true;
+      }
+    }
+
+    playlists = healedPlaylists;
+    if (window.dataFolderService && Array.isArray(window.dataFolderService.originalAtuPlaylists)) {
+      for (const opl of window.dataFolderService.originalAtuPlaylists) {
+        const match = healedPlaylists.find(p => p.id === opl.id || (p.name && opl.name && p.name.trim().toLowerCase() === opl.name.trim().toLowerCase()));
+        if (match) {
+          opl.trackIds = [...(match.trackIds || [])];
+          opl.songIds = [...opl.trackIds];
+        }
+      }
+    }
+
+    return didHeal;
+  }
+  window.healPlaylistsAndFoldersWithLiveTracks = healPlaylistsAndFoldersWithLiveTracks;
+
+  async function purgeDeletedTracksFromAllMetadata(deletedTracks) {
+    const deletedArr = (Array.isArray(deletedTracks) ? deletedTracks : [deletedTracks]).filter(Boolean);
+    if (deletedArr.length === 0) return;
+
+    const deletedIdSet = new Set(deletedArr.map(t => t.id));
+
+    // 1. Remove from all playlists & save to IndexedDB + originalAtuPlaylists
+    const currentPlaylists = (await fileManager.getPlaylists()) || playlists || [];
+    for (const pl of currentPlaylists) {
+      const origIds = Array.isArray(pl.trackIds) ? pl.trackIds : (Array.isArray(pl.songIds) ? pl.songIds : []);
+      const nextIds = origIds.filter(id => !deletedIdSet.has(id));
+      if (nextIds.length !== origIds.length) {
+        pl.trackIds = nextIds;
+        pl.songIds = [...nextIds];
+        await fileManager.savePlaylist(pl);
+        upsertOriginalAtuPlaylist(pl);
+      }
+    }
+    playlists = await fileManager.getPlaylists();
+
+    if (window.dataFolderService && Array.isArray(window.dataFolderService.originalAtuPlaylists)) {
+      for (const opl of window.dataFolderService.originalAtuPlaylists) {
+        const origIds = Array.isArray(opl.trackIds) ? opl.trackIds : (Array.isArray(opl.songIds) ? opl.songIds : []);
+        const nextIds = origIds.filter(id => !deletedIdSet.has(id));
+        opl.trackIds = nextIds;
+        opl.songIds = [...nextIds];
+      }
+    }
+
+    // 2. Remove from folderService
+    if (window.folderService) {
+      deletedIdSet.forEach(id => window.folderService.removeSongFromFolder(id, allTracks));
+    }
+
+    // 3. Remove from Favourites
+    try {
+      const favs = getFavouriteTrackIds();
+      const nextFavs = favs.filter(id => !deletedIdSet.has(id));
+      if (nextFavs.length !== favs.length) {
+        localStorage.setItem(FAVOURITES_STORAGE_KEY, JSON.stringify(nextFavs));
+        updateMiniPlayerFavUI();
+      }
+    } catch (e) { }
+
+    // 4. Remove from originalAtuSongs & cachedData so deleted songs are never resurrected
+    const matchesDeletedSong = (s) => {
+      if (!s) return false;
+      if (s.id && deletedIdSet.has(s.id)) return true;
+      const sTitle = (s.title || '').trim().toLowerCase();
+      const sSize = s.fingerprint?.size || 0;
+      return deletedArr.some(d => {
+        const dTitle = (d.title || '').trim().toLowerCase();
+        const dSize = d.fileBlob?.size || d.fingerprint?.size || 0;
+        return sTitle && dTitle && sTitle === dTitle && sSize > 0 && dSize > 0 && Math.abs(sSize - dSize) < 100;
+      });
+    };
+
+    if (window.dataFolderService) {
+      if (Array.isArray(window.dataFolderService.originalAtuSongs)) {
+        window.dataFolderService.originalAtuSongs = window.dataFolderService.originalAtuSongs.filter(s => !matchesDeletedSong(s));
+      }
+      if (window.dataFolderService.cachedData) {
+        if (Array.isArray(window.dataFolderService.cachedData.songs)) {
+          window.dataFolderService.cachedData.songs = window.dataFolderService.cachedData.songs.filter(s => !matchesDeletedSong(s));
+        }
+        if (Array.isArray(window.dataFolderService.cachedData.recordings)) {
+          window.dataFolderService.cachedData.recordings = window.dataFolderService.cachedData.recordings.filter(r => r && !deletedIdSet.has(r.songId));
+        }
+      }
+      if (allTracks.length === 0) {
+        window.dataFolderService._allowEmptyOverride = true;
+      }
+    }
+
+    // 5. Clean up player queue if needed
+    if (player && Array.isArray(player.queue)) {
+      player.queue = player.queue.filter(t => t && !deletedIdSet.has(t.id));
+      if (player.currentTrack && deletedIdSet.has(player.currentTrack.id)) {
+        if (allTracks.length === 0) {
+          player.setQueue([], 0, false);
+        } else {
+          player.setQueue(allTracks, 0, false);
+        }
+      }
+    }
+  }
+
   function syncToAtu(immediate = false) {
     if (!window.dataFolderService) return;
     const existing = window.dataFolderService.cachedData || window.AtuSchema.createDefaultData();
@@ -391,19 +783,21 @@ document.addEventListener('DOMContentLoaded', async () => {
       voiceAssistant: localStorage.getItem('musico_voice_assistant') !== 'false'
     };
 
-    // Merge live playlists with originalAtuPlaylists to ensure pending playlists aren't dropped
+    // Merge live playlists with originalAtuPlaylists (deleted playlists are already removed from originalAtuPlaylists)
     const plMap = new Map();
     if (window.dataFolderService && Array.isArray(window.dataFolderService.originalAtuPlaylists)) {
       for (const pl of window.dataFolderService.originalAtuPlaylists) {
         if (pl && pl.name) {
-          plMap.set(pl.name.trim().toLowerCase(), { ...pl });
+          const tids = Array.isArray(pl.trackIds) ? [...pl.trackIds] : (Array.isArray(pl.songIds) ? [...pl.songIds] : []);
+          plMap.set(pl.name.trim().toLowerCase(), { ...pl, trackIds: tids, songIds: [...tids] });
         }
       }
     }
     if (Array.isArray(playlists)) {
       for (const pl of playlists) {
         if (pl && pl.name) {
-          plMap.set(pl.name.trim().toLowerCase(), { ...pl });
+          const tids = Array.isArray(pl.trackIds) ? [...pl.trackIds] : (Array.isArray(pl.songIds) ? [...pl.songIds] : []);
+          plMap.set(pl.name.trim().toLowerCase(), { ...pl, trackIds: tids, songIds: [...tids] });
         }
       }
     }
@@ -412,13 +806,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     clean.folders = window.folderService ? window.folderService.getAllFolders() : [];
     clean.favourites = getFavouriteTrackIds();
 
-    const songMap = new Map();
-    if (window.dataFolderService && Array.isArray(window.dataFolderService.originalAtuSongs)) {
-      for (const s of window.dataFolderService.originalAtuSongs) {
-        const key = `${(s.title || '').trim().toLowerCase()}_${s.fingerprint?.size || 0}`;
-        songMap.set(key, s);
-      }
-    }
+    // Deduplicate pending originalAtuSongs against live allTracks so old IDs don't create duplicates
+    let pendingSongs = (window.dataFolderService && Array.isArray(window.dataFolderService.originalAtuSongs))
+      ? [...window.dataFolderService.originalAtuSongs]
+      : [];
+
+    const liveRecords = [];
     allTracks.forEach(t => {
       const fp = t.fingerprint || {
         name: t.title || t.name || '',
@@ -427,8 +820,26 @@ document.addEventListener('DOMContentLoaded', async () => {
         lastModified: t.fileBlob?.lastModified || Date.now(),
         hash: `size_${t.fileBlob?.size || 0}_${t.title || ''}`
       };
-      const key = `${(t.title || '').trim().toLowerCase()}_${fp.size || 0}`;
-      songMap.set(key, {
+      const tTitle = (t.title || '').trim().toLowerCase();
+      const tSize = fp.size || t.fileBlob?.size || 0;
+      const tFile = (t.fileBlob?.name || t.relativePath || fp.name || '').split(/[\/\\]/).pop().trim().toLowerCase();
+
+      pendingSongs = pendingSongs.filter(s => {
+        if (!s) return false;
+        if (s.id === t.id) return false;
+        if (s.fingerprint?.hash && fp.hash && !fp.hash.startsWith('size_0_') && s.fingerprint.hash === fp.hash) return false;
+        const sSize = s.fingerprint?.size || 0;
+        const sTitle = (s.title || '').trim().toLowerCase();
+        const sFile = (s.relativePath || s.fingerprint?.name || '').split(/[\/\\]/).pop().trim().toLowerCase();
+        if (sSize > 0 && tSize > 0 && Math.abs(sSize - tSize) < 100) {
+          if ((sTitle && tTitle && sTitle === tTitle) || (sFile && tFile && sFile === tFile)) {
+            return false;
+          }
+        }
+        return true;
+      });
+
+      liveRecords.push({
         id: t.id,
         fingerprint: fp,
         relativePath: t.relativePath || t.fileBlob?.name || t.title,
@@ -446,9 +857,31 @@ document.addEventListener('DOMContentLoaded', async () => {
         isMissing: Boolean(t.isMissing)
       });
     });
-    clean.songs = Array.from(songMap.values());
 
-    window.dataFolderService.save(clean, immediate);
+    clean.songs = [...pendingSongs, ...liveRecords];
+
+    // Keep recordings metadata aligned with live recordings
+    const existingRecMetaMap = new Map(
+      (Array.isArray(existing.recordings) ? existing.recordings : [])
+        .filter(r => r && r.songId)
+        .map(r => [r.songId, r])
+    );
+    clean.recordings = allTracks
+      .filter(t => isRecordingTrack(t))
+      .map(t => {
+        const prev = existingRecMetaMap.get(t.id);
+        return prev || {
+          songId: t.id,
+          fileName: t.fileName || (t.relativePath ? t.relativePath.split(/[\/\\]/).pop() : `${t.title}.mp3`),
+          createdAt: t.addedAt || new Date().toISOString()
+        };
+      });
+
+    const savePromise = window.dataFolderService.save(clean, immediate);
+    if (window.dataFolderService._allowEmptyOverride) {
+      window.dataFolderService._allowEmptyOverride = false;
+    }
+    return savePromise;
   }
   window.syncToAtu = syncToAtu;
 
@@ -708,21 +1141,28 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Keep allTracks free of unplayable fake stubs; only real recordings/songs stay
     allTracks = allTracks.filter(t => !t.isMissing && (t.fileBlob || (t.id && t.id.startsWith('disk_rec_'))));
     FileManager.sortTracks(allTracks);
+
+    // Heal restored playlists, folders & favourites against any live tracks already in library
+    await healPlaylistsAndFoldersWithLiveTracks(data.songs || [], data.favourites || []);
     renderSongList();
 
     if (currentView === 'playlists') {
       renderPlaylistsView();
+    } else if (currentView === 'playlist_songs' && activePlaylistId) {
+      renderPlaylistSongsView(activePlaylistId);
     } else if (currentView === 'folders_main') {
       renderFoldersGridView();
       populateFavFolders();
       populateFoldersMainArtwork();
+    } else if (currentView === 'home') {
+      renderHomePage();
     }
 
     const activeFileName = (window.dataFolderService && window.dataFolderService.activeFileName) || 'main.atu';
     showToast(`Welcome back! Data restored from ${activeFileName}.`);
 
     // Synchronize merged state back to .atu immediately
-    syncToAtu(true);
+    await syncToAtu(true);
 
     if (shouldPickSongs) {
       setTimeout(() => {
@@ -874,32 +1314,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
       });
 
-      // Heal & sync playlists
-      if (!playlists || playlists.length === 0) {
-        playlists = await fileManager.getPlaylists();
-      }
-
-      const atuSongs = (window.dataFolderService && window.dataFolderService.cachedData && window.dataFolderService.cachedData.songs) || [];
-      for (const pl of playlists) {
-        if (Array.isArray(pl.trackIds)) {
-          for (let i = 0; i < pl.trackIds.length; i++) {
-            const tid = pl.trackIds[i];
-            const liveTrack = allTracks.find(t => t.id === tid && !t.isMissing);
-            if (!liveTrack) {
-              const oldSong = atuSongs.find(s => s.id === tid);
-              if (oldSong) {
-                const matchedLive = allTracks.find(t => !t.isMissing && (
-                  (t.title && oldSong.title && t.title.toLowerCase() === oldSong.title.toLowerCase()) ||
-                  (t.fileBlob && oldSong.fingerprint?.name && t.fileBlob.name.toLowerCase() === oldSong.fingerprint.name.toLowerCase()) ||
-                  (t.relativePath && oldSong.relativePath && t.relativePath.toLowerCase() === oldSong.relativePath.toLowerCase())
-                ));
-                if (matchedLive) pl.trackIds[i] = matchedLive.id;
-              }
-            }
-          }
-          await fileManager.savePlaylist(pl);
-        }
-      }
+      // Heal & sync playlists, folders & favourites with live reconnected tracks
+      const atuSongs = (window.dataFolderService && (window.dataFolderService.originalAtuSongs || window.dataFolderService.cachedData?.songs)) || [];
+      await healPlaylistsAndFoldersWithLiveTracks(atuSongs);
 
       FileManager.sortTracks(allTracks);
       renderSongList();
@@ -907,7 +1324,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const missingCount = allTracks.filter(t => t.isMissing).length;
       showToast(`Restored ${matchedTracks.length} song${matchedTracks.length > 1 ? 's' : ''}!${missingCount > 0 ? ' ' + missingCount + ' are still missing.' : ''}`);
-      syncToAtu(true);
+      await syncToAtu(true);
 
       if (currentView === 'playlists') {
         renderPlaylistsView();
@@ -961,10 +1378,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
       });
 
-      // Ensure "Recordings" folder in folderService contains all disk recording IDs
-      if (window.folderService && diskRecs.length > 0) {
+      // Ensure "Recordings" folder in folderService stays synchronized with disk recordings
+      if (window.folderService) {
         let recFolder = window.folderService.getFolderByName('Recordings');
-        if (!recFolder) {
+        if (!recFolder && diskRecs.length > 0) {
           const res = window.folderService.createFolder('Recordings');
           recFolder = res.folder;
         }
@@ -974,7 +1391,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             r.isRecording = true;
             r.source = 'recorded';
           });
-          window.folderService.assignSongsToFolder(recFolder.id, diskRecs.map(r => r.id), allTracks);
+          recFolder.songIds = diskRecs.map(r => r.id);
+          window.folderService.notify();
         }
       }
     } catch (err) {
@@ -1081,10 +1499,19 @@ document.addEventListener('DOMContentLoaded', async () => {
               // Never populate allTracks with fake missing stubs! Only real files/recordings stay
               allTracks = allTracks.filter(t => !t.isMissing && (t.fileBlob || (t.id && t.id.startsWith('disk_rec_'))));
               FileManager.sortTracks(allTracks);
-              renderSongList();
             }
+            // Sync disk recordings first so live recording tracks & folder are up-to-date
+            await syncDiskRecordingsToLibrary();
+            // Heal playlists, folders & favourites with live tracks (important when .atu has different song IDs)
+            const didHealStartup = await healPlaylistsAndFoldersWithLiveTracks(res.data.songs || [], res.data.favourites || []);
+            renderSongList();
+            const atuPlCount = Array.isArray(res.data.playlists) ? res.data.playlists.length : 0;
+            if (didHealStartup || playlists.length !== atuPlCount) {
+              await syncToAtu(true);
+            }
+          } else {
+            await syncDiskRecordingsToLibrary();
           }
-          await syncDiskRecordingsToLibrary();
         } else {
           if (banner) banner.style.display = 'flex';
         }
@@ -1117,16 +1544,66 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (banner) banner.style.display = 'none';
             const res = await window.dataFolderService.readAtuFile();
             if (res.data) {
-              if (res.data.folders && window.folderService) window.folderService.init(res.data.folders);
+              if (Array.isArray(res.data.folders) && window.folderService) {
+                const existingFolders = window.folderService.getAllFolders();
+                const folderMap = new Map();
+                existingFolders.forEach(f => {
+                  if (f && f.name) folderMap.set(f.name.toLowerCase().trim(), f);
+                });
+                res.data.folders.forEach(f => {
+                  if (!f || !f.name) return;
+                  const k = f.name.toLowerCase().trim();
+                  if (!folderMap.has(k)) {
+                    folderMap.set(k, f);
+                  } else {
+                    const ex = folderMap.get(k);
+                    ex.songIds = Array.from(new Set([...(ex.songIds || []), ...(f.songIds || [])]));
+                  }
+                });
+                window.folderService.init(Array.from(folderMap.values()));
+              }
               if (Array.isArray(res.data.playlists)) {
                 if (window.dataFolderService) {
                   window.dataFolderService.originalAtuPlaylists = JSON.parse(JSON.stringify(res.data.playlists));
                 }
+                const existingDbPlaylists = (await fileManager.getPlaylists()) || [];
+                const plMap = new Map();
+                existingDbPlaylists.forEach(p => {
+                  if (p && p.name) plMap.set(p.name.trim().toLowerCase(), { ...p });
+                });
+                for (const pl of res.data.playlists) {
+                  if (!pl || !pl.name) continue;
+                  const k = pl.name.trim().toLowerCase();
+                  const tids = Array.isArray(pl.trackIds) ? pl.trackIds : (Array.isArray(pl.songIds) ? pl.songIds : []);
+                  if (plMap.has(k)) {
+                    const existing = plMap.get(k);
+                    const existingTids = Array.isArray(existing.trackIds) ? existing.trackIds : [];
+                    const mergedTids = Array.from(new Set([...existingTids, ...tids]));
+                    existing.trackIds = mergedTids;
+                    existing.songIds = mergedTids;
+                  } else {
+                    plMap.set(k, { ...pl, trackIds: tids, songIds: tids });
+                  }
+                }
+                playlists = Array.from(plMap.values());
+                for (const p of playlists) {
+                  await fileManager.savePlaylist(p);
+                }
               }
+              await healPlaylistsAndFoldersWithLiveTracks(res.data.songs || [], res.data.favourites || []);
             }
             await syncDiskRecordingsToLibrary();
+            if (currentView === 'playlists') {
+              renderPlaylistsView();
+            } else if (currentView === 'folders_main') {
+              renderFoldersGridView();
+            } else if (currentView === 'home') {
+              renderHomePage();
+            } else {
+              renderSongList();
+            }
             showToast('Data Folder connected & synchronized!');
-            syncToAtu(true);
+            await syncToAtu(true);
           } else {
             showToast('Permission not granted.');
           }
@@ -2448,7 +2925,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return 'assets/atsuko.svg';
   }
 
-  function renderPlaylistFeaturedCards() {
+  function renderPlaylistFeaturedCards(sourceList = playlists) {
     const featuredCard1 = document.getElementById('featuredCard1');
     const featuredCard2 = document.getElementById('featuredCard2');
     const featuredImg1 = document.getElementById('featuredImg1');
@@ -2466,7 +2943,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    if (!playlists || playlists.length === 0) {
+    const activeList = Array.isArray(sourceList) ? sourceList : [];
+    if (activeList.length === 0) {
       if (featuredTitle1) featuredTitle1.textContent = 'No Playlist';
       if (featuredTitle2) featuredTitle2.textContent = 'No Playlist';
       if (featuredImg1) featuredImg1.src = 'assets/atsuko.svg';
@@ -2475,8 +2953,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     // Pick 2 distinct random playlists (or repeat if only 1)
-    const p1 = playlists[Math.floor(Math.random() * playlists.length)];
-    const remaining = playlists.filter(p => p.id !== p1.id);
+    const p1 = activeList[Math.floor(Math.random() * activeList.length)];
+    const remaining = activeList.filter(p => p.id !== p1.id);
     const p2 = remaining.length > 0 ? remaining[Math.floor(Math.random() * remaining.length)] : p1;
 
     if (featuredTitle1) featuredTitle1.textContent = p1.name;
@@ -2498,11 +2976,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  function renderPlaylistFavSection() {
+  function renderPlaylistFavSection(sourceList = playlists) {
     const favList = document.getElementById('playlistFavList');
     if (!favList) return;
 
-    const playedPlaylists = playlists.filter(p => (p.playCount || 0) > 0)
+    const activeList = Array.isArray(sourceList) ? sourceList : [];
+    const playedPlaylists = activeList.filter(p => (p.playCount || 0) > 0)
       .sort((a, b) => (b.playCount || 0) - (a.playCount || 0));
 
     if (playedPlaylists.length === 0) {
@@ -2549,12 +3028,18 @@ document.addEventListener('DOMContentLoaded', async () => {
       } catch (e) { }
     }
 
-    playlists = await fileManager.getPlaylists();
-    // Only display playlists that have at least one real live song present in the library (or just created by user in this session)
-    playlists = (playlists || []).filter(pl => {
+    // Ensure any restored playlists with old song IDs are healed against live tracks before display
+    const didHealView = await healPlaylistsAndFoldersWithLiveTracks();
+    if (didHealView) {
+      syncToAtu();
+    }
+    playlists = (await fileManager.getPlaylists()) || playlists || [];
+
+    // Filter only for UI display (NEVER overwrite global playlists so pending .atu playlists aren't dropped)
+    const displayPlaylists = (playlists || []).filter(pl => {
       const tids = Array.isArray(pl.trackIds) ? pl.trackIds : (Array.isArray(pl.songIds) ? pl.songIds : []);
       const liveCount = tids.filter(id => allTracks.some(t => t.id === id && !t.isMissing)).length;
-      return liveCount > 0 || pl.justCreated === true;
+      return liveCount > 0 || pl.justCreated === true || (tids.length === 0 && pl.isUserCreated === true);
     });
 
     // Synchronize navbar active states
@@ -2583,8 +3068,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (pcLyricsContainer) pcLyricsContainer.style.display = 'none';
 
     // Render PC Featured Cards & Fav Section
-    renderPlaylistFeaturedCards();
-    renderPlaylistFavSection();
+    renderPlaylistFeaturedCards(displayPlaylists);
+    renderPlaylistFavSection(displayPlaylists);
 
     if (window.updateArtistMiniPlayerVisibility) {
       window.updateArtistMiniPlayerVisibility();
@@ -2596,7 +3081,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     songsListContainer.className = `songs-list playlist-mode ${hasMini ? 'has-mini-player' : ''}`;
     songsListContainer.style.display = 'flex';
 
-    if (playlists.length === 0) {
+    if (displayPlaylists.length === 0) {
       songsListContainer.innerHTML = `
         <div class="empty-state">
           <div class="empty-state-icon">
@@ -2612,7 +3097,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    const cardsHTML = playlists.map(p => generatePlaylistCardHTML(p)).join('');
+    const cardsHTML = displayPlaylists.map(p => generatePlaylistCardHTML(p)).join('');
     songsListContainer.innerHTML = `
       <div class="playlist-new-btn-wrapper">
         <button class="playlist-new-btn" id="playlistNewBtn">+ New Playlist</button>
@@ -2633,13 +3118,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       window.updateArtistMiniPlayerVisibility();
     }
 
-    playlists = await fileManager.getPlaylists();
-    // Only display playlists that have at least one real live song present in the library (or just created by user in this session)
-    playlists = (playlists || []).filter(pl => {
-      const tids = Array.isArray(pl.trackIds) ? pl.trackIds : (Array.isArray(pl.songIds) ? pl.songIds : []);
-      const liveCount = tids.filter(id => allTracks.some(t => t.id === id && !t.isMissing)).length;
-      return liveCount > 0 || pl.justCreated === true;
-    });
+    await healPlaylistsAndFoldersWithLiveTracks();
+    playlists = (await fileManager.getPlaylists()) || playlists || [];
     const playlist = playlists.find(p => p.id === playlistId);
     if (!playlist) {
       renderPlaylistsView();
@@ -5643,7 +6123,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (res.success) {
               showToast(`Created folder "${res.folder.name}"`);
               renderFoldersGridView();
-              syncToAtu();
+              syncToAtu(true);
             } else {
               showToast(res.error);
             }
@@ -6291,6 +6771,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const saved = await window.recorderService.saveRecording(res.mp3Blob, customName, res.durationSec);
       if (saved && saved.song) {
         await syncDiskRecordingsToLibrary();
+        await syncToAtu(true);
         showToast(`Saved ${saved.fileName} (${saved.song.formattedDuration})`);
 
         if (currentView === 'recorder') {
@@ -6622,13 +7103,19 @@ document.addEventListener('DOMContentLoaded', async () => {
           }
           await fileManager.deleteRecording(recId);
           await fileManager.deleteTrackFromDB(recId);
+          const removedRecTracks = allTracks.filter(t => t.id === recId || t.title === rec.title);
           allTracks = allTracks.filter(t => t.id !== recId && t.title !== rec.title);
+          await purgeDeletedTracksFromAllMetadata(removedRecTracks.length > 0 ? removedRecTracks : [{ id: recId, title: rec.title }]);
+          await syncDiskRecordingsToLibrary();
+          await syncToAtu(true);
           if (player.currentTrack && (player.currentTrack.id === recId || player.currentTrack.title === rec.title)) {
             player.stop();
           }
           showToast(`Deleted ${rec.title}`);
           if (currentView === 'recorder') {
             renderRecorderView();
+          } else if (currentView === 'home') {
+            renderHomePage();
           }
         }
       }
@@ -7201,6 +7688,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       if (filesToImport.length === 0) {
+        const didHealExisting = await healPlaylistsAndFoldersWithLiveTracks();
+        if (didHealExisting) {
+          await syncToAtu(true);
+          if (currentView === 'playlists') renderPlaylistsView();
+          else if (currentView === 'playlist_songs' && activePlaylistId) renderPlaylistSongsView(activePlaylistId);
+        }
         showToast('All selected songs are already in this folder.');
         return;
       }
@@ -7372,70 +7865,16 @@ document.addEventListener('DOMContentLoaded', async () => {
         window.folderService.assignSongsToFolder(folder.id, combinedImported.map(t => t.id), allTracks);
       }
 
-      // 6. Automatically heal & reconnect Playlists from .atu!
-      const atuPlaylists = (window.dataFolderService && (
-        (Array.isArray(window.dataFolderService.originalAtuPlaylists) && window.dataFolderService.originalAtuPlaylists.length > 0)
-          ? window.dataFolderService.originalAtuPlaylists
-          : (window.dataFolderService.cachedData?.playlists || [])
-      )) || [];
-
-      const atuSongs = (window.dataFolderService && (
+      // 6. Automatically heal & reconnect Playlists, Folders & Favourites from .atu!
+      const atuSongsPool = (window.dataFolderService && (
         (Array.isArray(window.dataFolderService.originalAtuSongs) && window.dataFolderService.originalAtuSongs.length > 0)
           ? window.dataFolderService.originalAtuSongs
           : (window.dataFolderService.cachedData?.songs || [])
       )) || [];
-
-      for (const pl of atuPlaylists) {
-        const targetPl = { ...pl };
-        targetPl.trackIds = Array.isArray(targetPl.trackIds) ? [...targetPl.trackIds] : (Array.isArray(targetPl.songIds) ? [...targetPl.songIds] : []);
-        targetPl.songIds = targetPl.trackIds;
-
-        for (let i = 0; i < targetPl.trackIds.length; i++) {
-          const tid = targetPl.trackIds[i];
-          let liveTrack = allTracks.find(t => t.id === tid && !t.isMissing);
-          if (!liveTrack) {
-            const oldSong = atuSongs.find(s => s.id === tid);
-            if (oldSong) {
-              const matchedLive = allTracks.find(t => !t.isMissing && (
-                (t.id === oldSong.id) ||
-                (t.title && oldSong.title && t.title.trim().toLowerCase() === oldSong.title.trim().toLowerCase()) ||
-                (t.fileBlob && oldSong.fingerprint?.name && t.fileBlob.name.trim().toLowerCase() === oldSong.fingerprint.name.split(/[\/\\]/).pop().trim().toLowerCase()) ||
-                (t.fileBlob && oldSong.relativePath && t.fileBlob.name.trim().toLowerCase() === oldSong.relativePath.split(/[\/\\]/).pop().trim().toLowerCase()) ||
-                (t.fileBlob && oldSong.fingerprint?.size && t.fileBlob.size === oldSong.fingerprint.size) ||
-                (t.fileBlob && oldSong.title && t.fileBlob.name.toLowerCase().includes(oldSong.title.toLowerCase()))
-              ));
-              if (matchedLive) {
-                targetPl.trackIds[i] = matchedLive.id;
-              }
-            } else {
-              const matchedLive = allTracks.find(t => !t.isMissing && (
-                t.id === tid ||
-                (t.title && t.title.toLowerCase() === String(tid).toLowerCase()) ||
-                (t.fileBlob && t.fileBlob.name.toLowerCase().includes(String(tid).toLowerCase()))
-              ));
-              if (matchedLive) {
-                targetPl.trackIds[i] = matchedLive.id;
-              }
-            }
-          }
-        }
-        targetPl.songIds = targetPl.trackIds;
-
-        // Only activate this playlist in Atsuko if it now has at least one live playable song!
-        const liveTracksInPl = targetPl.trackIds.filter(id => allTracks.some(t => t.id === id && !t.isMissing));
-        if (liveTracksInPl.length > 0) {
-          await fileManager.savePlaylist(targetPl);
-          const existingIdx = playlists.findIndex(p => p.id === targetPl.id);
-          if (existingIdx !== -1) {
-            playlists[existingIdx] = targetPl;
-          } else {
-            playlists.push(targetPl);
-          }
-        }
-      }
+      await healPlaylistsAndFoldersWithLiveTracks(atuSongsPool);
 
       // 7. Persist to .atu file immediately
-      syncToAtu(true);
+      await syncToAtu(true);
 
       if (!player.currentTrack && allTracks.length > 0) {
         player.setQueue(allTracks, 0, false);
@@ -10259,6 +10698,16 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (fileNameBadge) fileNameBadge.textContent = activeFileName;
 
         try {
+          // Ensure all latest live changes are flushed to .atu before inspecting disk file
+          if (window.dataFolderService) {
+            if (typeof window.syncToAtu === 'function' && !window.dataFolderService.pendingReconciliation) {
+              await window.syncToAtu(true);
+            }
+            if (typeof window.dataFolderService.flushPendingSave === 'function') {
+              await window.dataFolderService.flushPendingSave();
+            }
+          }
+
           // Read active file with safe fallback to cached data
           let activeData = null;
           if (window.dataFolderService?.readAtuFile && window.dataFolderService?.dirHandle) {
@@ -11155,8 +11604,10 @@ document.addEventListener('DOMContentLoaded', async () => {
           } else if (action === 'remove-from-playlist') {
             if (activePlaylistId) {
               const playlist = playlists.find(p => p.id === activePlaylistId);
-              await fileManager.removeTrackFromPlaylist(activePlaylistId, contextTrackId);
+              const updatedPl = await fileManager.removeTrackFromPlaylist(activePlaylistId, contextTrackId);
               playlists = await fileManager.getPlaylists();
+              if (updatedPl) upsertOriginalAtuPlaylist(updatedPl);
+              await syncToAtu(true);
               renderPlaylistSongsView(activePlaylistId);
               showToast(`Removed "${track.title}" from "${playlist ? playlist.name : 'playlist'}"`);
             }
@@ -11178,15 +11629,21 @@ document.addEventListener('DOMContentLoaded', async () => {
             alert(`Title: ${track.title}\nArtist: ${track.artist || 'Unknown'}\nAlbum: ${track.album || 'Unknown'}\nDuration: ${track.formattedDuration || 'Unknown'}`);
           } else if (action === 'delete') {
             if (confirm(`Remove "${track.title}" from library?`)) {
-              fileManager.deleteTrackFromDB(track.id);
+              await fileManager.deleteTrackFromDB(track.id);
               if (track.id === localStorage.getItem('musico-last-played-id')) {
                 localStorage.removeItem('musico-last-played-id');
               }
               allTracks = allTracks.filter(t => t.id !== track.id);
-              if (allTracks.length === 0) {
-                player.setQueue([], 0, false);
-              }
+              await purgeDeletedTracksFromAllMetadata([track]);
+              await syncToAtu(true);
+
               if (currentView === 'all_songs') renderSongList();
+              else if (currentView === 'playlist_songs' && activePlaylistId) renderPlaylistSongsView(activePlaylistId);
+              else if (currentView === 'playlists') renderPlaylistsView();
+              else if (currentView === 'folder_detail') renderFolderDetailView(selectedFolderName);
+              else if (currentView === 'folders_main') renderFoldersGridView();
+              else if (currentView === 'favourites') renderFavouritesGridView();
+              else if (currentView === 'home') renderHomePage();
               showToast(`Removed "${track.title}"`);
             }
           }
@@ -11213,6 +11670,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 player.activePlaylistName = playlist.name;
                 await fileManager.incrementPlaylistPlayCount(playlist.id);
                 playlists = await fileManager.getPlaylists();
+                const refreshed = playlists.find(p => p.id === playlist.id);
+                if (refreshed) upsertOriginalAtuPlaylist(refreshed);
+                syncToAtu();
                 player.setQueue(playlistTracks, 0, true);
                 player.updateNowPlayingUI();
                 showToast(`Playing playlist "${playlist.name}"`);
@@ -11220,16 +11680,22 @@ document.addEventListener('DOMContentLoaded', async () => {
             } else if (action === 'rename-playlist') {
               const newName = prompt('Enter new playlist name:', playlist.name);
               if (newName && newName.trim() && newName.trim() !== playlist.name) {
+                const oldName = playlist.name;
                 playlist.name = newName.trim();
                 await fileManager.savePlaylist(playlist);
+                removeOriginalAtuPlaylist(playlist.id, oldName);
+                upsertOriginalAtuPlaylist(playlist);
                 playlists = await fileManager.getPlaylists();
+                await syncToAtu(true);
                 renderPlaylistsView();
                 showToast(`Renamed to "${playlist.name}"`);
               }
             } else if (action === 'delete-playlist') {
               if (confirm(`Delete playlist "${playlist.name}"? (Songs will remain in your library)`)) {
+                removeOriginalAtuPlaylist(playlist);
                 await fileManager.deletePlaylist(playlist.id);
                 playlists = await fileManager.getPlaylists();
+                await syncToAtu(true);
                 renderPlaylistsView();
                 showToast(`Deleted playlist "${playlist.name}"`);
               }
@@ -11298,26 +11764,12 @@ document.addEventListener('DOMContentLoaded', async () => {
                   }
                 }
 
-                // Clean up playlists referencing deleted tracks
-                for (const pl of playlists) {
-                  if (pl.trackIds && pl.trackIds.some(id => deletedTrackIds.includes(id))) {
-                    pl.trackIds = pl.trackIds.filter(id => !deletedTrackIds.includes(id));
-                    await fileManager.savePlaylist(pl);
-                  }
-                }
-                playlists = await fileManager.getPlaylists();
-
                 // Filter out of memory
                 allTracks = allTracks.filter(t => (t.artist || 'Unknown').trim().toLowerCase() !== targetArtistName.trim().toLowerCase());
 
-                // Handle current playing song if it was in the deleted artist
-                if (player.currentTrack && deletedTrackIds.includes(player.currentTrack.id)) {
-                  if (allTracks.length === 0) {
-                    player.setQueue([], 0, false);
-                  } else {
-                    player.setQueue(allTracks, 0, false);
-                  }
-                }
+                // Clean up playlists, folders, favourites, .atu pools & player queue
+                await purgeDeletedTracksFromAllMetadata(artistTracks);
+                await syncToAtu(true);
 
                 // Immediately re-render view
                 if (currentView === 'artist_detail' && selectedArtistName && selectedArtistName.toLowerCase() === targetArtistName.toLowerCase()) {
@@ -11360,8 +11812,6 @@ document.addEventListener('DOMContentLoaded', async () => {
               }
             } else if (action === 'delete-album') {
               if (confirm(`Delete album "${targetAlbumName}" and all associated songs from library?`)) {
-                const deletedTrackIds = albumTracks.map(t => t.id);
-
                 for (const track of albumTracks) {
                   await fileManager.deleteTrackFromDB(track.id);
                   if (track.id === localStorage.getItem('musico-last-played-id')) {
@@ -11369,23 +11819,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                   }
                 }
 
-                for (const pl of playlists) {
-                  if (pl.trackIds && pl.trackIds.some(id => deletedTrackIds.includes(id))) {
-                    pl.trackIds = pl.trackIds.filter(id => !deletedTrackIds.includes(id));
-                    await fileManager.savePlaylist(pl);
-                  }
-                }
-                playlists = await fileManager.getPlaylists();
-
                 allTracks = allTracks.filter(t => (t.album || t.title || '').trim().toLowerCase() !== targetAlbumName.trim().toLowerCase());
 
-                if (player.currentTrack && deletedTrackIds.includes(player.currentTrack.id)) {
-                  if (allTracks.length === 0) {
-                    player.setQueue([], 0, false);
-                  } else {
-                    player.setQueue(allTracks, 0, false);
-                  }
-                }
+                await purgeDeletedTracksFromAllMetadata(albumTracks);
+                await syncToAtu(true);
 
                 if (currentView === 'album_detail' && selectedAlbumName && selectedAlbumName.toLowerCase() === targetAlbumName.toLowerCase()) {
                   renderAlbumsMainView();
@@ -11536,11 +11973,14 @@ document.addEventListener('DOMContentLoaded', async () => {
             const id = item.dataset.playlistId;
             const targetPl = playlists.find(p => p.id === id);
             if (targetPl && modalPendingTrackIds.length > 0) {
-              await fileManager.addTracksToPlaylist(id, modalPendingTrackIds);
+              const addedCount = modalPendingTrackIds.length;
+              const updatedPl = await fileManager.addTracksToPlaylist(id, modalPendingTrackIds);
               playlists = await fileManager.getPlaylists();
+              if (updatedPl) upsertOriginalAtuPlaylist(updatedPl);
+              await syncToAtu(true);
               closePlaylistModal();
               exitSelectMode();
-              showToast(`Added ${modalPendingTrackIds.length} song${modalPendingTrackIds.length > 1 ? 's' : ''} to "${targetPl.name}"`);
+              showToast(`Added ${addedCount} song${addedCount > 1 ? 's' : ''} to "${targetPl.name}"`);
               if (currentView === 'playlists') {
                 renderPlaylistsView();
               } else if (currentView === 'playlist_songs' && activePlaylistId === id) {
@@ -11592,6 +12032,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           return;
         }
 
+        const addedCount = modalPendingTrackIds.length;
         const newPlaylist = {
           id: 'pl_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
           name: name,
@@ -11605,11 +12046,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         await fileManager.savePlaylist(newPlaylist);
         playlists = await fileManager.getPlaylists();
+        upsertOriginalAtuPlaylist(newPlaylist);
+        await syncToAtu(true);
         closePlaylistModal();
         exitSelectMode();
 
-        if (modalPendingTrackIds.length > 0) {
-          showToast(`Created playlist "${name}" with ${modalPendingTrackIds.length} song${modalPendingTrackIds.length > 1 ? 's' : ''}`);
+        if (addedCount > 0) {
+          showToast(`Created playlist "${name}" with ${addedCount} song${addedCount > 1 ? 's' : ''}`);
         } else {
           showToast(`Created playlist "${name}"`);
         }

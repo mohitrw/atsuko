@@ -626,7 +626,8 @@ class FileManager {
    */
   async savePlaylist(playlist) {
     if (!playlist || !playlist.id) return;
-    if (!playlist.trackIds) playlist.trackIds = [];
+    if (!playlist.trackIds) playlist.trackIds = Array.isArray(playlist.songIds) ? [...playlist.songIds] : [];
+    playlist.songIds = playlist.trackIds;
     if (typeof playlist.playCount !== 'number') playlist.playCount = 0;
     if (!playlist.createdAt) playlist.createdAt = Date.now();
 
@@ -644,12 +645,17 @@ class FileManager {
     if (!this.db) await this.initDB();
     if (!this.db || !this.db.objectStoreNames.contains('playlists')) return;
 
-    try {
-      const tx = this.db.transaction('playlists', 'readwrite');
-      tx.objectStore('playlists').put(playlist);
-    } catch (e) {
-      console.warn('Error saving playlist to DB:', e);
-    }
+    return new Promise((resolve) => {
+      try {
+        const tx = this.db.transaction('playlists', 'readwrite');
+        tx.objectStore('playlists').put(playlist);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch (e) {
+        console.warn('Error saving playlist to DB:', e);
+        resolve();
+      }
+    });
   }
 
   /**
@@ -666,12 +672,17 @@ class FileManager {
     if (!this.db) await this.initDB();
     if (!this.db || !this.db.objectStoreNames.contains('playlists')) return;
 
-    try {
-      const tx = this.db.transaction('playlists', 'readwrite');
-      tx.objectStore('playlists').delete(playlistId);
-    } catch (e) {
-      console.warn('Error deleting playlist from DB:', e);
-    }
+    return new Promise((resolve) => {
+      try {
+        const tx = this.db.transaction('playlists', 'readwrite');
+        tx.objectStore('playlists').delete(playlistId);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch (e) {
+        console.warn('Error deleting playlist from DB:', e);
+        resolve();
+      }
+    });
   }
 
   /**
@@ -682,12 +693,17 @@ class FileManager {
     if (!this.db) await this.initDB();
     if (!this.db || !this.db.objectStoreNames.contains('playlists')) return;
 
-    try {
-      const tx = this.db.transaction('playlists', 'readwrite');
-      tx.objectStore('playlists').clear();
-    } catch (e) {
-      console.warn('Error clearing playlists store:', e);
-    }
+    return new Promise((resolve) => {
+      try {
+        const tx = this.db.transaction('playlists', 'readwrite');
+        tx.objectStore('playlists').clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch (e) {
+        console.warn('Error clearing playlists store:', e);
+        resolve();
+      }
+    });
   }
 
   /**

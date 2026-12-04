@@ -523,12 +523,8 @@
             }
             this.cachedData = migrated;
             this.activeFileName = targetFileName;
-            if (Array.isArray(migrated.songs) && migrated.songs.length > 0) {
-              this.originalAtuSongs = JSON.parse(JSON.stringify(migrated.songs));
-            }
-            if (Array.isArray(migrated.playlists) && migrated.playlists.length > 0) {
-              this.originalAtuPlaylists = JSON.parse(JSON.stringify(migrated.playlists));
-            }
+            this.originalAtuSongs = Array.isArray(migrated.songs) ? JSON.parse(JSON.stringify(migrated.songs)) : [];
+            this.originalAtuPlaylists = Array.isArray(migrated.playlists) ? JSON.parse(JSON.stringify(migrated.playlists)) : [];
             await this.saveLocalCache(migrated);
             return { data: migrated, corrupted: false, usedBackup: false };
           } else if (val.isNewerVersion) {
@@ -613,11 +609,28 @@
     }
 
     /**
+     * Wait for any debounced or active disk write to finish
+     */
+    async flushPendingSave() {
+      if (this.saveDebounceTimer) {
+        clearTimeout(this.saveDebounceTimer);
+        this.saveDebounceTimer = null;
+        await this.executeDiskSave();
+      }
+      while (this._activeSavePromise) {
+        await this._activeSavePromise;
+      }
+    }
+
+    /**
      * Atomic write implementation
      */
     async executeDiskSave() {
       if (this.isSaving) {
         this.pendingSave = true;
+        if (this._activeSavePromise) {
+          await this._activeSavePromise;
+        }
         return;
       }
 
@@ -660,53 +673,58 @@
 
       this.isSaving = true;
 
-      try {
-        const jsonText = JSON.stringify(sanitized, null, 2);
-
-        const targetFileName = this.activeFileName || ATU_FILE_NAME;
-        const bakFileName = targetFileName + '.bak';
-
-        // 1. Maintain rolling backup .bak of previous file
+      this._activeSavePromise = (async () => {
         try {
-          const currentFileHandle = await this.dirHandle.getFileHandle(targetFileName, { create: false });
-          const currentFile = await currentFileHandle.getFile();
-          const currentText = await currentFile.text();
-          if (currentText && currentText.length > 20) {
-            const bakHandle = await this.dirHandle.getFileHandle(bakFileName, { create: true });
-            const bakWritable = await bakHandle.createWritable();
-            await bakWritable.write(currentText);
-            await bakWritable.close();
-          }
-        } catch (e) {
-          // File might not exist yet (first run) - ignore
-        }
+          const jsonText = JSON.stringify(sanitized, null, 2);
 
-        // 2. Atomically write new file
-        const fileHandle = await this.dirHandle.getFileHandle(targetFileName, { create: true });
-        const writable = await fileHandle.createWritable();
-        await writable.write(jsonText);
-        await writable.close();
+          const targetFileName = this.activeFileName || ATU_FILE_NAME;
+          const bakFileName = targetFileName + '.bak';
 
-        this.previousSongCount = sanitized.songs.length;
-        this.cachedData = sanitized;
-
-        // Broadcast to other tabs
-        if (this.broadcastChannel) {
+          // 1. Maintain rolling backup .bak of previous file
           try {
-            this.broadcastChannel.postMessage({ type: 'DATA_UPDATED', updatedAt: sanitized.updatedAt });
-          } catch (e) {}
-        }
+            const currentFileHandle = await this.dirHandle.getFileHandle(targetFileName, { create: false });
+            const currentFile = await currentFileHandle.getFile();
+            const currentText = await currentFile.text();
+            if (currentText && currentText.length > 20) {
+              const bakHandle = await this.dirHandle.getFileHandle(bakFileName, { create: true });
+              const bakWritable = await bakHandle.createWritable();
+              await bakWritable.write(currentText);
+              await bakWritable.close();
+            }
+          } catch (e) {
+            // File might not exist yet (first run) - ignore
+          }
 
-        this.listeners.onSave.forEach(cb => cb(sanitized));
-      } catch (err) {
-        console.error('[DataFolderService] Error writing .atu to disk:', err);
-      } finally {
-        this.isSaving = false;
-        if (this.pendingSave) {
-          this.pendingSave = false;
-          this.executeDiskSave();
+          // 2. Atomically write new file
+          const fileHandle = await this.dirHandle.getFileHandle(targetFileName, { create: true });
+          const writable = await fileHandle.createWritable();
+          await writable.write(jsonText);
+          await writable.close();
+
+          this.previousSongCount = sanitized.songs.length;
+          this.cachedData = sanitized;
+
+          // Broadcast to other tabs
+          if (this.broadcastChannel) {
+            try {
+              this.broadcastChannel.postMessage({ type: 'DATA_UPDATED', updatedAt: sanitized.updatedAt });
+            } catch (e) {}
+          }
+
+          this.listeners.onSave.forEach(cb => cb(sanitized));
+        } catch (err) {
+          console.error('[DataFolderService] Error writing .atu to disk:', err);
+        } finally {
+          this.isSaving = false;
+          this._activeSavePromise = null;
+          if (this.pendingSave) {
+            this.pendingSave = false;
+            await this.executeDiskSave();
+          }
         }
-      }
+      })();
+
+      return this._activeSavePromise;
     }
 
     /**
